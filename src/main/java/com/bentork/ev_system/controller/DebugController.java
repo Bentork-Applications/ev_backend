@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import lombok.RequiredArgsConstructor;
 import org.java_websocket.WebSocket;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
@@ -21,6 +22,7 @@ import java.util.stream.Collectors;
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/debug")
+@PreAuthorize("hasAuthority('ADMIN')")
 public class DebugController {
     private final OcppWebSocketServer ocppWebSocketServer;
     private final OcppConnectionManager connectionManager;

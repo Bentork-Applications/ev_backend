@@ -8,6 +8,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.bentork.ev_system.dto.request.AdminLostActionDTO;
 import com.bentork.ev_system.dto.request.CreateOpportunityDTO;
 import com.bentork.ev_system.dto.request.LostRequestDTO;
+import com.bentork.ev_system.dto.request.UpdateOpportunityDTO;
 import com.bentork.ev_system.dto.request.UpdateOpportunityStageDTO;
 import com.bentork.ev_system.dto.response.OpportunityResponse;
 import com.bentork.ev_system.service.OpportunityService;
@@ -65,6 +67,37 @@ public class CrmOpportunityController {
             return ResponseEntity.ok(opportunityService.getOpportunityById(id));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+        }
+    }
+
+    @PutMapping({"/{id:[0-9]+}", "/{id:[0-9]+}/update", "/update/{id:[0-9]+}"})
+    @PreAuthorize("hasAnyAuthority('SALES_ADMIN', 'ADMIN')")
+    public ResponseEntity<?> updateOpportunity(@PathVariable Long id, @RequestBody UpdateOpportunityDTO dto) {
+        try {
+            return ResponseEntity.ok(opportunityService.updateOpportunity(id, dto, getCurrentUserEmail()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().toLowerCase().contains("not found")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+            }
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @DeleteMapping({"/{id:[0-9]+}", "/delete/{id:[0-9]+}"})
+    @PreAuthorize("hasAnyAuthority('SALES_ADMIN', 'ADMIN')")
+    public ResponseEntity<?> deleteOpportunity(@PathVariable Long id) {
+        try {
+            opportunityService.deleteOpportunity(id, getCurrentUserEmail());
+            return ResponseEntity.ok("Opportunity deleted successfully");
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().toLowerCase().contains("not found")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+            }
+            return ResponseEntity.badRequest().body(e.getMessage());
         }
     }
 
@@ -138,7 +171,12 @@ public class CrmOpportunityController {
      */
     @GetMapping({"/lost-requests", "/pending-lost"})
     @PreAuthorize("hasAuthority('ADMIN')")
-    public ResponseEntity<List<OpportunityResponse>> getPendingLostRequests() {
+    public ResponseEntity<List<OpportunityResponse>> getPendingLostRequests(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String approvalStatus) {
+        if (approvalStatus != null && !approvalStatus.trim().isEmpty()
+                && !"PENDING".equalsIgnoreCase(approvalStatus.trim())) {
+            return ResponseEntity.ok(opportunityService.getLostRequestsByApprovalStatus(approvalStatus));
+        }
         return ResponseEntity.ok(opportunityService.getPendingLostRequests());
     }
 

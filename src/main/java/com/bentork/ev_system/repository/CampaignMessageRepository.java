@@ -6,6 +6,9 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import com.bentork.ev_system.model.CampaignMessage;
@@ -50,4 +53,8 @@ public interface CampaignMessageRepository extends JpaRepository<CampaignMessage
     long countByMembershipCampaignIdAndStatus(Long campaignId, String status);
 
     long countByMembershipCampaignIdAndStatusIn(Long campaignId, List<String> statuses);
+
+    @Modifying
+    @Query("DELETE FROM CampaignMessage cm WHERE cm.lead.id = :leadId")
+    void deleteByLeadId(@Param("leadId") Long leadId);
 }

@@ -35,8 +35,11 @@ public class DatabaseMigrationConfig implements CommandLineRunner {
         // ==================== ORDERS TABLE MIGRATIONS ====================
         addColumnIfNotExists("orders", "delivered_at", "DATETIME NULL");
         addColumnIfNotExists("orders", "dispatched_at", "DATETIME NULL");
+        ensureOrderPaymentsTableExists();
 
         // ==================== LEADS TABLE MIGRATIONS ====================
+        addColumnIfNotExists("leads", "designation", "VARCHAR(255) NULL");
+        addColumnIfNotExists("leads", "product_interest", "VARCHAR(255) NULL");
         addColumnIfNotExists("leads", "previous_status", "VARCHAR(255) NULL");
         addColumnIfNotExists("leads", "lost_reason", "TEXT NULL");
         addColumnIfNotExists("leads", "lost_approval_status", "VARCHAR(50) NULL");
@@ -147,6 +150,27 @@ public class DatabaseMigrationConfig implements CommandLineRunner {
             }
         } catch (Exception e) {
             log.error("❌ Failed to add column {}.{}: {}", tableName, columnName, e.getMessage());
+        }
+    }
+
+    private void ensureOrderPaymentsTableExists() {
+        try {
+            jdbcTemplate.execute(
+                    "CREATE TABLE IF NOT EXISTS order_payments (" +
+                            "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                            "order_id BIGINT NOT NULL, " +
+                            "amount DOUBLE NOT NULL, " +
+                            "payment_method VARCHAR(100) NULL, " +
+                            "reference_number VARCHAR(255) NULL, " +
+                            "notes TEXT NULL, " +
+                            "recorded_by_admin_email VARCHAR(255) NULL, " +
+                            "recorded_at DATETIME NOT NULL, " +
+                            "INDEX idx_order_payment_order (order_id), " +
+                            "INDEX idx_order_payment_recorded_at (recorded_at), " +
+                            "CONSTRAINT fk_order_payments_order FOREIGN KEY (order_id) REFERENCES orders(id)" +
+                            ")");
+        } catch (Exception e) {
+            log.warn("Could not ensure order_payments table exists: {}", e.getMessage());
         }
     }
 }

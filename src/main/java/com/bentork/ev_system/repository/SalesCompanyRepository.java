@@ -19,6 +19,8 @@ public interface SalesCompanyRepository extends JpaRepository<SalesCompany, Long
 
     List<SalesCompany> findByNameContainingIgnoreCaseAndActiveTrue(String name);
 
+    Optional<SalesCompany> findFirstByNameIgnoreCaseAndActiveTrue(String name);
+
     List<SalesCompany> findByCityIgnoreCaseAndActiveTrue(String city);
 
     List<SalesCompany> findByStateIgnoreCaseAndActiveTrue(String state);

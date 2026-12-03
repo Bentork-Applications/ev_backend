@@ -14,8 +14,11 @@ import com.bentork.ev_system.dto.request.CrmRecordPaymentDTO;
 import com.bentork.ev_system.dto.response.CrmPaymentResponse;
 import com.bentork.ev_system.dto.response.OrderResponse;
 import com.bentork.ev_system.dto.response.PagedResponse;
+import com.bentork.ev_system.enums.OrderStatus;
 import com.bentork.ev_system.enums.PaymentStatus;
 import com.bentork.ev_system.model.Order;
+import com.bentork.ev_system.model.OrderPayment;
+import com.bentork.ev_system.repository.OrderPaymentRepository;
 import com.bentork.ev_system.repository.OrderRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -31,15 +34,20 @@ import lombok.extern.slf4j.Slf4j;
 public class CrmOrderService {
 
     private final OrderRepository orderRepository;
+    private final OrderPaymentRepository orderPaymentRepository;
 
     // ==================== CRM PAYMENT RECORDING ====================
 
     /**
      * Record a payment against an order from the CRM Sales Panel.
-     * Updates receivedAmount, pendingAmount, and paymentStatus.
+     * Persists paymentMethod, referenceNumber, and notes in order_payments
+     * and updates receivedAmount, pendingAmount, paymentStatus, and orderStatus.
      */
     @Transactional
     public CrmPaymentResponse recordPayment(Long orderId, CrmRecordPaymentDTO dto, String adminEmail) {
+        if (dto == null || dto.getAmount() == null || dto.getAmount() <= 0) {
+            throw new IllegalArgumentException("Payment amount must be greater than zero");
+        }
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found with ID: " + orderId));
 
@@ -56,33 +64,67 @@ public class CrmOrderService {
         order.setReceivedAmount(newReceived);
         order.setPendingAmount(totalInvoice - newReceived);
 
-        // Update payment status
+        // Update payment status and auto-trigger production when fully paid
         if (newReceived >= totalInvoice) {
             order.setPaymentStatus(PaymentStatus.PAID.getValue());
+            if (OrderStatus.SALES_REGISTERED.matches(order.getOrderStatus())) {
+                order.setOrderStatus(OrderStatus.IN_PRODUCTION.getValue());
+            }
         } else if (newReceived > 0) {
             order.setPaymentStatus(PaymentStatus.PARTIAL.getValue());
         }
 
         Order saved = orderRepository.save(order);
 
-        log.info("CRM Payment recorded: ₹{} for Order {} by {}. Status: {}",
-                dto.getAmount(), order.getOrderNumber(), adminEmail, saved.getPaymentStatus());
+        OrderPayment payment = new OrderPayment();
+        payment.setOrder(saved);
+        payment.setAmount(dto.getAmount());
+        payment.setPaymentMethod(trimToNull(dto.getPaymentMethod()));
+        payment.setReferenceNumber(trimToNull(dto.getReferenceNumber()));
+        payment.setNotes(trimToNull(dto.getNotes()));
+        payment.setRecordedByAdminEmail(adminEmail);
+        payment.setRecordedAt(LocalDateTime.now());
+        OrderPayment savedPayment = orderPaymentRepository.save(payment);
 
-        // Build response
+        log.info("CRM Payment #{} recorded: ₹{} via '{}' (ref: '{}') for Order {} by {}. Status: {}",
+                savedPayment.getId(), dto.getAmount(), savedPayment.getPaymentMethod(),
+                savedPayment.getReferenceNumber(), order.getOrderNumber(), adminEmail, saved.getPaymentStatus());
+
+        return mapPaymentToResponse(savedPayment, saved);
+    }
+
+    public List<CrmPaymentResponse> getPaymentsForOrder(Long orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found with ID: " + orderId));
+        return orderPaymentRepository.findByOrderIdOrderByRecordedAtDesc(orderId).stream()
+                .map(p -> mapPaymentToResponse(p, order))
+                .collect(Collectors.toList());
+    }
+
+    private CrmPaymentResponse mapPaymentToResponse(OrderPayment payment, Order order) {
         CrmPaymentResponse response = new CrmPaymentResponse();
-        response.setOrderId(saved.getId());
-        response.setOrderNumber(saved.getOrderNumber());
-        response.setAmountPaid(dto.getAmount());
-        response.setTotalInvoiceAmount(saved.getTotalInvoiceAmount());
-        response.setReceivedAmount(saved.getReceivedAmount());
-        response.setPendingAmount(saved.getPendingAmount());
-        response.setPaymentStatus(saved.getPaymentStatus());
-        response.setPaymentMethod(dto.getPaymentMethod());
-        response.setReferenceNumber(dto.getReferenceNumber());
-        response.setRecordedByAdminEmail(adminEmail);
-        response.setRecordedAt(LocalDateTime.now());
-
+        response.setPaymentId(payment.getId());
+        response.setOrderId(order.getId());
+        response.setOrderNumber(order.getOrderNumber());
+        response.setAmountPaid(payment.getAmount());
+        response.setTotalInvoiceAmount(order.getTotalInvoiceAmount());
+        response.setReceivedAmount(order.getReceivedAmount());
+        response.setPendingAmount(order.getPendingAmount());
+        response.setPaymentStatus(order.getPaymentStatus());
+        response.setPaymentMethod(payment.getPaymentMethod());
+        response.setReferenceNumber(payment.getReferenceNumber());
+        response.setNotes(payment.getNotes());
+        response.setRecordedByAdminEmail(payment.getRecordedByAdminEmail());
+        response.setRecordedAt(payment.getRecordedAt());
         return response;
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     // ==================== PAGINATED ORDER QUERIES ====================

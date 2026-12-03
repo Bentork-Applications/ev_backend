@@ -233,15 +233,30 @@ public class DuplicateMatchingService {
      */
     @Transactional(readOnly = true)
     public void checkDuplicateForNewLead(String rawPhone, String rawEmail, Long attachingContactId) {
+        checkDuplicateLeadInternal(rawPhone, rawEmail, null, attachingContactId);
+    }
+
+    /**
+     * Validates mobile number and email uniqueness when updating an existing Lead,
+     * excluding the target Lead and its current SalesContact from conflict checks.
+     */
+    @Transactional(readOnly = true)
+    public void checkDuplicateForLeadUpdate(String rawPhone, String rawEmail, Long existingLeadId, Long existingContactId) {
+        checkDuplicateLeadInternal(rawPhone, rawEmail, existingLeadId, existingContactId);
+    }
+
+    private void checkDuplicateLeadInternal(String rawPhone, String rawEmail, Long excludeLeadId, Long attachingContactId) {
         if (attachingContactId != null) {
             Optional<Lead> existingForContact = leadRepository.findFirstByContactIdOrderByCreatedAtDesc(attachingContactId);
             if (existingForContact.isPresent()) {
                 Lead existing = existingForContact.get();
-                throw new DuplicateLeadException(
-                        "A lead already exists for this contact (" + existing.getLeadNumber() + ")",
-                        "phone",
-                        existing.getId(),
-                        existing.getLeadNumber());
+                if (excludeLeadId == null || !existing.getId().equals(excludeLeadId)) {
+                    throw new DuplicateLeadException(
+                            "A lead already exists for this contact (" + existing.getLeadNumber() + ")",
+                            "phone",
+                            existing.getId(),
+                            existing.getLeadNumber());
+                }
             }
         }
 
@@ -249,9 +264,15 @@ public class DuplicateMatchingService {
         SalesContact matchedPhoneContact = null;
         Set<String> phoneVariants = buildPhoneVariants(rawPhone);
         if (!phoneVariants.isEmpty()) {
-            matchedPhoneLead = leadRepository.findFirstByPhoneInOrderByCreatedAtDesc(phoneVariants).orElse(null);
+            matchedPhoneLead = (excludeLeadId == null
+                    ? leadRepository.findFirstByPhoneInOrderByCreatedAtDesc(phoneVariants)
+                    : leadRepository.findFirstByPhoneInAndIdNotOrderByCreatedAtDesc(phoneVariants, excludeLeadId))
+                    .orElse(null);
             if (matchedPhoneLead == null) {
-                matchedPhoneLead = leadRepository.findFirstByContactPhoneInOrderByCreatedAtDesc(phoneVariants).orElse(null);
+                matchedPhoneLead = (excludeLeadId == null
+                        ? leadRepository.findFirstByContactPhoneInOrderByCreatedAtDesc(phoneVariants)
+                        : leadRepository.findFirstByContactPhoneInAndIdNotOrderByCreatedAtDesc(phoneVariants, excludeLeadId))
+                        .orElse(null);
             }
             if (matchedPhoneLead == null) {
                 SalesContact contact = salesContactRepository.findFirstByPhoneIn(phoneVariants).orElse(null);
@@ -265,9 +286,15 @@ public class DuplicateMatchingService {
         SalesContact matchedEmailContact = null;
         String normalizedEmail = normalizeEmail(rawEmail);
         if (normalizedEmail != null) {
-            matchedEmailLead = leadRepository.findFirstByEmailIgnoreCaseOrderByCreatedAtDesc(normalizedEmail).orElse(null);
+            matchedEmailLead = (excludeLeadId == null
+                    ? leadRepository.findFirstByEmailIgnoreCaseOrderByCreatedAtDesc(normalizedEmail)
+                    : leadRepository.findFirstByEmailIgnoreCaseAndIdNotOrderByCreatedAtDesc(normalizedEmail, excludeLeadId))
+                    .orElse(null);
             if (matchedEmailLead == null) {
-                matchedEmailLead = leadRepository.findFirstByContactEmailIgnoreCaseOrderByCreatedAtDesc(normalizedEmail).orElse(null);
+                matchedEmailLead = (excludeLeadId == null
+                        ? leadRepository.findFirstByContactEmailIgnoreCaseOrderByCreatedAtDesc(normalizedEmail)
+                        : leadRepository.findFirstByContactEmailIgnoreCaseAndIdNotOrderByCreatedAtDesc(normalizedEmail, excludeLeadId))
+                        .orElse(null);
             }
             if (matchedEmailLead == null) {
                 SalesContact contact = salesContactRepository.findByEmailIgnoreCase(normalizedEmail).orElse(null);

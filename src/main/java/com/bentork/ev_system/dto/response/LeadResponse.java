@@ -22,6 +22,8 @@ public class LeadResponse {
     private String contactName;
     private String contactPhone;
     private String contactEmail;
+    private String designation;
+    private String productInterest;
     private Long ownerAdminId;
     private String ownerAdminName;
     private String city;

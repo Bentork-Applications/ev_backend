@@ -14,6 +14,10 @@ public class CreateLeadDTO {
     private String title;
     private String source;
     private Long companyId;
+
+    @JsonAlias({"company", "company_name"})
+    private String companyName;
+
     private Long contactId;
 
     @JsonAlias({"contactPhone", "contact_phone", "mobile", "mobileNumber"})
@@ -24,6 +28,12 @@ public class CreateLeadDTO {
 
     @JsonAlias({"contact_name"})
     private String contactName;
+
+    @JsonAlias({"contactDesignation", "contact_designation", "jobTitle"})
+    private String designation;
+
+    @JsonAlias({"product_interest", "interestedProduct", "product"})
+    private String productInterest;
 
     private String city;
     private String state;

@@ -27,7 +27,7 @@ public class CreateOrderDTO {
     private List<OrderItemDTO> orderItems;
 
     @NotBlank(message = "Mobile number is required")
-    @Pattern(regexp = "^[0-9]{10}$", message = "Mobile number must be 10 digits")
+    @Pattern(regexp = "^(?:\\+?91[\\s-]?)?[0-9]{10}$", message = "Mobile number must be 10 digits (optional +91/91 prefix)")
     private String mobileNumber;
 
     @NotNull(message = "Expected delivery date is required")

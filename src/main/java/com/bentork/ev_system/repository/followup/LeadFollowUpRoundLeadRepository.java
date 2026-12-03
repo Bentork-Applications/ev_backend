@@ -36,6 +36,10 @@ public interface LeadFollowUpRoundLeadRepository extends JpaRepository<LeadFollo
     @Query("DELETE FROM LeadFollowUpRoundLead rl WHERE rl.round.id = :roundId")
     void deleteByRoundId(@Param("roundId") Long roundId);
 
+    @Modifying
+    @Query("DELETE FROM LeadFollowUpRoundLead rl WHERE rl.lead.id = :leadId")
+    void deleteByLeadId(@Param("leadId") Long leadId);
+
     // Query leads from the parent round that were SELECTED
     @Query("SELECT rl.lead FROM LeadFollowUpRoundLead rl WHERE rl.round.id = :parentRoundId AND rl.selectionStatus = 'SELECTED' " +
            "AND (:search IS NULL OR LOWER(rl.lead.title) LIKE LOWER(CONCAT('%', :search, '%')) " +

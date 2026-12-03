@@ -190,6 +190,19 @@ public class SecurityConfig {
                                                 .requestMatchers("/api/orders/admin/**").hasAuthority("ADMIN")
                                                 .requestMatchers("/api/orders/user/**").hasAnyAuthority("ROLE_USER", "DEALER")
 
+                                                // Admin account management & role control (ADMIN only)
+                                                .requestMatchers("/api/admin/alladmin", "/api/admin/update-role",
+                                                                "/api/admin/deactivate/**", "/api/admin/reactivate/**",
+                                                                "/api/admin/staff-count", "/admin/staff-count")
+                                                .hasAuthority("ADMIN")
+
+                                                // Admin notifications (Admin-panel roles only; per-admin ownership enforced in service)
+                                                .requestMatchers("/api/admin/notifications/**")
+                                                .hasAnyAuthority("ADMIN", "ADMIN_STAFF", "SALES_ADMIN", "PRODUCTION_ADMIN", "SCM_ADMIN", "DEALER")
+
+                                                // OCPP Debug endpoints (ADMIN only)
+                                                .requestMatchers("/api/debug/**").hasAuthority("ADMIN")
+
                                                 // Procurement & Inventory - role-specific access
                                                 .requestMatchers("/api/admin/procurement/**").hasAnyAuthority("SCM_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/admin/inventory/**").hasAnyAuthority("SCM_ADMIN", "SALES_ADMIN", "ADMIN")
@@ -201,6 +214,9 @@ public class SecurityConfig {
                                                 .requestMatchers("/api/crm/activities", "/api/crm/activities/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/crm/opportunities/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/crm/quotations", "/api/crm/quotations/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
+                                                .requestMatchers("/api/crm/requirements", "/api/crm/requirements/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
+                                                .requestMatchers("/api/crm/orders", "/api/crm/orders/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
+                                                .requestMatchers("/api/crm/audience", "/api/crm/audience/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/crm/dashboard/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/crm/reports/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/crm/targets/**", "/crm/targets/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")

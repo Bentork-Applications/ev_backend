@@ -22,6 +22,8 @@ public class OpportunityResponse {
     private String companyName;
     private Long contactId;
     private String contactName;
+    private String contactPhone;
+    private String contactEmail;
     private Long leadId;
     private String leadNumber;
     private Long ownerAdminId;

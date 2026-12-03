@@ -7,6 +7,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.bentork.ev_system.dto.request.CreateQuotationDTO;
+import com.bentork.ev_system.dto.request.UpdateQuotationDTO;
 import com.bentork.ev_system.dto.response.QuotationResponse;
 import com.bentork.ev_system.service.QuotationService;
 
@@ -65,6 +67,37 @@ public class CrmQuotationController {
             return ResponseEntity.ok(quotationService.getQuotationById(id));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+        }
+    }
+
+    @PutMapping({"/{id:[0-9]+}", "/{id:[0-9]+}/update", "/update/{id:[0-9]+}"})
+    @PreAuthorize("hasAnyAuthority('SALES_ADMIN', 'ADMIN')")
+    public ResponseEntity<?> updateQuotation(@PathVariable Long id, @RequestBody UpdateQuotationDTO dto) {
+        try {
+            return ResponseEntity.ok(quotationService.updateQuotation(id, dto, getCurrentUserEmail()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().toLowerCase().contains("not found")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+            }
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @DeleteMapping({"/{id:[0-9]+}", "/delete/{id:[0-9]+}"})
+    @PreAuthorize("hasAnyAuthority('SALES_ADMIN', 'ADMIN')")
+    public ResponseEntity<?> deleteQuotation(@PathVariable Long id) {
+        try {
+            quotationService.deleteQuotation(id, getCurrentUserEmail());
+            return ResponseEntity.ok("Quotation deleted successfully");
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().toLowerCase().contains("not found")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+            }
+            return ResponseEntity.badRequest().body(e.getMessage());
         }
     }
 

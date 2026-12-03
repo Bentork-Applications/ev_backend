@@ -138,4 +138,12 @@ public interface ActivityRepository extends JpaRepository<Activity, Long>, JpaSp
     @Modifying
     @Query("UPDATE Activity a SET a.contact = null WHERE a.contact.id = :contactId")
     void nullifyContact(@Param("contactId") Long contactId);
+
+    @Modifying
+    @Query("UPDATE Activity a SET a.lead = null WHERE a.lead.id = :leadId")
+    void nullifyLead(@Param("leadId") Long leadId);
+
+    @Modifying
+    @Query("UPDATE Activity a SET a.opportunity = null WHERE a.opportunity.id = :opportunityId")
+    void nullifyOpportunity(@Param("opportunityId") Long opportunityId);
 }

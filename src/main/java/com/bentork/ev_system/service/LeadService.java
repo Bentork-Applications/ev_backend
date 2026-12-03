@@ -35,6 +35,7 @@ import com.bentork.ev_system.dto.request.AdminLostActionDTO;
 import com.bentork.ev_system.dto.request.CombinedCallLeadDTO;
 import com.bentork.ev_system.dto.request.CreateLeadDTO;
 import com.bentork.ev_system.dto.request.LostRequestDTO;
+import com.bentork.ev_system.dto.request.UpdateLeadDTO;
 import com.bentork.ev_system.dto.request.UpdateLeadStatusDTO;
 import com.bentork.ev_system.dto.response.BulkOperationResponse;
 import com.bentork.ev_system.dto.response.CsvImportResponse;
@@ -69,6 +70,7 @@ public class LeadService {
     private final AdminRepository adminRepository;
     private final DuplicateMatchingService duplicateMatchingService;
     private final IAdminNotificationService adminNotificationService;
+    private final LeadCascadeCleanupService leadCascadeCleanupService;
 
     // ==================== STANDARD LEAD CRUD ====================
 
@@ -81,6 +83,9 @@ public class LeadService {
         if (dto.getCompanyId() != null) {
             company = companyRepository.findById(dto.getCompanyId())
                     .orElseThrow(() -> new IllegalArgumentException("Company not found"));
+        } else if (dto.getCompanyName() != null && !dto.getCompanyName().trim().isEmpty()) {
+            company = resolveOrCreateCompany(
+                    dto.getCompanyName(), dto.getCity(), dto.getState(), dto.getSource(), owner);
         }
 
         SalesContact contact = null;
@@ -101,6 +106,12 @@ public class LeadService {
 
         String normalizedPhone = DuplicateMatchingService.normalizePhoneOrRaw(rawPhone);
         String normalizedEmail = DuplicateMatchingService.normalizeEmail(rawEmail);
+        String cleanDesignation = (dto.getDesignation() != null && !dto.getDesignation().trim().isEmpty())
+                ? dto.getDesignation().trim()
+                : null;
+        String cleanProductInterest = (dto.getProductInterest() != null && !dto.getProductInterest().trim().isEmpty())
+                ? dto.getProductInterest().trim()
+                : null;
 
         if (contact == null && (normalizedPhone != null || normalizedEmail != null)
                 && dto.getContactName() != null && !dto.getContactName().trim().isEmpty()) {
@@ -108,8 +119,15 @@ public class LeadService {
             contact.setName(dto.getContactName().trim());
             contact.setPhone(normalizedPhone);
             contact.setEmail(normalizedEmail);
+            contact.setDesignation(cleanDesignation);
             contact.setCompany(company);
             contact.setPrimary(true);
+            contact = contactRepository.saveAndFlush(contact);
+        } else if (contact != null && cleanDesignation != null) {
+            contact.setDesignation(cleanDesignation);
+            if (contact.getCompany() == null && company != null) {
+                contact.setCompany(company);
+            }
             contact = contactRepository.saveAndFlush(contact);
         }
 
@@ -125,19 +143,223 @@ public class LeadService {
         lead.setNotes(dto.getNotes());
         lead.setPhone(normalizedPhone);
         lead.setEmail(normalizedEmail);
+        lead.setDesignation(cleanDesignation);
+        lead.setProductInterest(cleanProductInterest);
         lead.setCompany(company);
         lead.setContact(contact);
 
         if (dto.getNextFollowUpDate() != null && !dto.getNextFollowUpDate().isEmpty()) {
-            lead.setNextFollowUpDate(LocalDate.parse(dto.getNextFollowUpDate().trim()));
+            lead.setNextFollowUpDate(parseFollowUpDate(dto.getNextFollowUpDate()));
         }
         if (dto.getNextFollowUpTime() != null && !dto.getNextFollowUpTime().isEmpty()) {
-            lead.setNextFollowUpTime(LocalTime.parse(dto.getNextFollowUpTime().trim()));
+            lead.setNextFollowUpTime(parseFollowUpTime(dto.getNextFollowUpTime()));
         }
 
         Lead saved = leadRepository.saveAndFlush(lead);
         log.info("Lead {} '{}' created by {}", saved.getLeadNumber(), saved.getTitle(), adminEmail);
         return mapToResponse(saved);
+    }
+
+    /**
+     * Update an existing Lead's fields while enforcing duplicate mobile/email prevention
+     * (excluding the current Lead and its own linked Contact).
+     */
+    @Transactional
+    public LeadResponse updateLead(Long id, UpdateLeadDTO dto, String adminEmail) {
+        if (dto == null) {
+            throw new IllegalArgumentException("Update payload is required");
+        }
+        Lead lead = findById(id);
+        Admin actingAdmin = resolveAdminIfPresent(adminEmail);
+
+        if (dto.getStatus() != null && !dto.getStatus().trim().isEmpty()
+                && !dto.getStatus().trim().equalsIgnoreCase(lead.getStatus())) {
+            UpdateLeadStatusDTO statusDto = new UpdateLeadStatusDTO();
+            statusDto.setStatus(dto.getStatus());
+            statusDto.setLostReason(dto.getLostReason());
+            updateLeadStatus(id, statusDto, adminEmail);
+            lead = findById(id);
+        }
+
+        SalesCompany company = lead.getCompany();
+        if (dto.getCompanyId() != null) {
+            company = dto.getCompanyId() <= 0
+                    ? null
+                    : companyRepository.findById(dto.getCompanyId())
+                            .orElseThrow(() -> new IllegalArgumentException("Company not found"));
+        } else if (dto.getCompanyName() != null && !dto.getCompanyName().trim().isEmpty()) {
+            company = resolveOrCreateCompany(
+                    dto.getCompanyName().trim(),
+                    dto.getCity() != null ? dto.getCity() : lead.getCity(),
+                    dto.getState() != null ? dto.getState() : lead.getState(),
+                    dto.getSource() != null ? dto.getSource() : lead.getSource(),
+                    actingAdmin != null ? actingAdmin : lead.getOwnerAdmin());
+        }
+
+        SalesContact contact = lead.getContact();
+        if (dto.getContactId() != null) {
+            contact = dto.getContactId() <= 0
+                    ? null
+                    : contactRepository.findById(dto.getContactId())
+                            .orElseThrow(() -> new IllegalArgumentException("Contact not found"));
+        }
+
+        String rawPhone = dto.getPhone() != null ? dto.getPhone().trim() : lead.getPhone();
+        String rawEmail = dto.getEmail() != null ? dto.getEmail().trim() : lead.getEmail();
+        boolean phoneChanged = dto.getPhone() != null
+                && !java.util.Objects.equals(DuplicateMatchingService.normalizePhoneOrRaw(rawPhone), lead.getPhone());
+        boolean emailChanged = dto.getEmail() != null
+                && !java.util.Objects.equals(DuplicateMatchingService.normalizeEmail(rawEmail), lead.getEmail());
+
+        if (phoneChanged || emailChanged || (dto.getContactId() != null && dto.getContactId() > 0
+                && (lead.getContact() == null || !dto.getContactId().equals(lead.getContact().getId())))) {
+            duplicateMatchingService.checkDuplicateForLeadUpdate(
+                    phoneChanged ? rawPhone : null,
+                    emailChanged ? rawEmail : null,
+                    lead.getId(),
+                    contact != null ? contact.getId() : null);
+        }
+
+        String normalizedPhone = dto.getPhone() != null
+                ? DuplicateMatchingService.normalizePhoneOrRaw(rawPhone)
+                : lead.getPhone();
+        String normalizedEmail = dto.getEmail() != null
+                ? DuplicateMatchingService.normalizeEmail(rawEmail)
+                : lead.getEmail();
+
+        String cleanDesignation = dto.getDesignation() != null
+                ? (dto.getDesignation().trim().isEmpty() ? null : dto.getDesignation().trim())
+                : null;
+
+        if (contact != null) {
+            if (dto.getContactName() != null && !dto.getContactName().trim().isEmpty()) {
+                contact.setName(dto.getContactName().trim());
+            }
+            if (dto.getPhone() != null) {
+                contact.setPhone(normalizedPhone);
+            }
+            if (dto.getEmail() != null) {
+                contact.setEmail(normalizedEmail);
+            }
+            if (dto.getDesignation() != null) {
+                contact.setDesignation(cleanDesignation);
+            }
+            if (company != null) {
+                contact.setCompany(company);
+            }
+            contact = contactRepository.saveAndFlush(contact);
+        } else if ((normalizedPhone != null || normalizedEmail != null)
+                && dto.getContactName() != null && !dto.getContactName().trim().isEmpty()) {
+            contact = new SalesContact();
+            contact.setName(dto.getContactName().trim());
+            contact.setPhone(normalizedPhone);
+            contact.setEmail(normalizedEmail);
+            contact.setDesignation(cleanDesignation);
+            contact.setCompany(company);
+            contact.setPrimary(true);
+            contact = contactRepository.saveAndFlush(contact);
+        }
+
+        if (dto.getTitle() != null && !dto.getTitle().trim().isEmpty()) {
+            lead.setTitle(dto.getTitle().trim());
+        }
+        if (dto.getSource() != null && !dto.getSource().trim().isEmpty()) {
+            lead.setSource(dto.getSource().trim());
+        }
+        if (dto.getCity() != null) {
+            lead.setCity(dto.getCity().trim().isEmpty() ? null : dto.getCity().trim());
+        }
+        if (dto.getState() != null) {
+            lead.setState(dto.getState().trim().isEmpty() ? null : dto.getState().trim());
+        }
+        if (dto.getEstimatedValue() != null) {
+            lead.setEstimatedValue(dto.getEstimatedValue());
+        }
+        if (dto.getNotes() != null) {
+            lead.setNotes(dto.getNotes());
+        }
+        if (dto.getTags() != null) {
+            lead.setTags(dto.getTags());
+        }
+        if (dto.getDesignation() != null) {
+            lead.setDesignation(cleanDesignation);
+        }
+        if (dto.getProductInterest() != null) {
+            String interest = dto.getProductInterest().trim();
+            lead.setProductInterest(interest.isEmpty() ? null : interest);
+        }
+        if (dto.getOwnerAdminId() != null) {
+            Admin newOwner = adminRepository.findById(dto.getOwnerAdminId())
+                    .orElseThrow(() -> new IllegalArgumentException("Owner admin not found with ID: " + dto.getOwnerAdminId()));
+            lead.setOwnerAdmin(newOwner);
+        }
+        if (dto.getNextFollowUpDate() != null) {
+            lead.setNextFollowUpDate(parseFollowUpDate(dto.getNextFollowUpDate()));
+        }
+        if (dto.getNextFollowUpTime() != null) {
+            lead.setNextFollowUpTime(parseFollowUpTime(dto.getNextFollowUpTime()));
+        }
+
+        lead.setPhone(normalizedPhone);
+        lead.setEmail(normalizedEmail);
+        lead.setCompany(company);
+        lead.setContact(contact);
+
+        Lead saved = leadRepository.saveAndFlush(lead);
+        log.info("Lead {} updated by {}", saved.getLeadNumber(), adminEmail);
+        return mapToResponse(saved);
+    }
+
+    /**
+     * Delete a Lead and cleanly remove/nullify all dependent foreign-key references.
+     */
+    @Transactional
+    public void deleteLead(Long id, String adminEmail) {
+        Lead lead = findById(id);
+        leadCascadeCleanupService.cleanupDependenciesBeforeDelete(id);
+        leadRepository.delete(lead);
+        log.info("Lead {} (ID: {}) deleted by {}", lead.getLeadNumber(), id, adminEmail);
+    }
+
+    protected SalesCompany resolveOrCreateCompany(String companyName, String city, String state, String source, Admin owner) {
+        if (companyName == null || companyName.trim().isEmpty()) {
+            return null;
+        }
+        String trimmedName = companyName.trim();
+        return companyRepository.findFirstByNameIgnoreCaseAndActiveTrue(trimmedName)
+                .orElseGet(() -> {
+                    List<SalesCompany> partialMatches = companyRepository.findByNameContainingIgnoreCaseAndActiveTrue(trimmedName);
+                    for (SalesCompany candidate : partialMatches) {
+                        if (candidate.getName() != null && candidate.getName().trim().equalsIgnoreCase(trimmedName)) {
+                            return candidate;
+                        }
+                    }
+                    SalesCompany created = new SalesCompany();
+                    created.setName(trimmedName);
+                    created.setCity(city);
+                    created.setState(state);
+                    created.setSource(source);
+                    created.setOwnerAdmin(owner);
+                    return companyRepository.save(created);
+                });
+    }
+
+    private LocalDate parseFollowUpDate(String rawDate) {
+        if (rawDate == null || rawDate.trim().isEmpty()) {
+            return null;
+        }
+        String trimmed = rawDate.trim();
+        if (trimmed.length() > 10 && trimmed.charAt(10) == 'T') {
+            return LocalDate.parse(trimmed.substring(0, 10));
+        }
+        return LocalDate.parse(trimmed);
+    }
+
+    private LocalTime parseFollowUpTime(String rawTime) {
+        if (rawTime == null || rawTime.trim().isEmpty()) {
+            return null;
+        }
+        return LocalTime.parse(rawTime.trim());
     }
 
     // ==================== COMBINED CALL + LEAD WORKFLOW ====================
@@ -195,6 +417,8 @@ public class LeadService {
         lead.setContact(contact);
         lead.setPhone(normalizedPhone);
         lead.setEmail(normalizedEmail);
+        lead.setDesignation(dto.getContactDesignation());
+        lead.setProductInterest(dto.getProductInterest());
         lead.setCity(dto.getCity());
         lead.setState(dto.getState());
         lead.setEstimatedValue(dto.getEstimatedValue());
@@ -275,13 +499,17 @@ public class LeadService {
                 throw new IllegalArgumentException(
                         "Only an ADMIN can directly mark a lead as lost. Please submit a lost request for admin approval.");
             }
-            lead.setPreviousStatus(lead.getStatus());
-            if (dto.getLostReason() != null && !dto.getLostReason().trim().isEmpty()) {
-                lead.setLostReason(dto.getLostReason().trim());
+            if (dto == null || dto.getLostReason() == null || dto.getLostReason().trim().isEmpty()) {
+                throw new IllegalArgumentException("Lost reason is required when marking a lead as lost");
             }
+            lead.setPreviousStatus(lead.getStatus());
+            lead.setLostReason(dto.getLostReason().trim());
             lead.setLostApprovalStatus("APPROVED");
             lead.setLostApprovedByAdmin(actingAdmin);
             lead.setLostApprovedAt(LocalDateTime.now());
+            lead.setLostRevokedByAdmin(null);
+            lead.setLostRevokedAt(null);
+            lead.setLostRevokeReason(null);
         }
 
         lead.setStatus(target.getValue());
@@ -432,6 +660,13 @@ public class LeadService {
 
     public List<LeadResponse> getPendingLostRequests() {
         return leadRepository.findByLostApprovalStatusOrderByLostRequestedAtDesc("PENDING").stream()
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+    }
+
+    public List<LeadResponse> getLostRequestsByApprovalStatus(String approvalStatus) {
+        String normalized = approvalStatus != null ? approvalStatus.trim().toUpperCase() : "PENDING";
+        return leadRepository.findByLostApprovalStatusOrderByLostRequestedAtDesc(normalized).stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }
@@ -802,6 +1037,21 @@ public class LeadService {
                 .collect(Collectors.toList());
     }
 
+    public List<LeadResponse> getIndiaMartLeads() {
+        return leadRepository.findIndiaMartLeads().stream()
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+    }
+
+    public PagedResponse<LeadResponse> getIndiaMartLeadsPaged(int page, int size) {
+        Pageable pageable = PageRequest.of(page, size);
+        Page<Lead> leadPage = leadRepository.findIndiaMartLeadsPaged(pageable);
+        List<LeadResponse> content = leadPage.getContent().stream()
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+        return PagedResponse.of(content, page, size, leadPage.getTotalElements(), leadPage.getTotalPages(), leadPage.isLast());
+    }
+
     /**
      * Server-side paginated query for all leads.
      */
@@ -909,6 +1159,7 @@ public class LeadService {
         response.setState(lead.getState());
         response.setEstimatedValue(lead.getEstimatedValue());
         response.setNotes(lead.getNotes());
+        response.setProductInterest(lead.getProductInterest());
         response.setNextFollowUpDate(lead.getNextFollowUpDate());
         response.setNextFollowUpTime(lead.getNextFollowUpTime());
         response.setIndiaMartLeadId(lead.getIndiaMartLeadId());
@@ -933,9 +1184,11 @@ public class LeadService {
             response.setContactName(lead.getContact().getName());
             response.setContactPhone(lead.getContact().getPhone() != null ? lead.getContact().getPhone() : lead.getPhone());
             response.setContactEmail(lead.getContact().getEmail() != null ? lead.getContact().getEmail() : lead.getEmail());
+            response.setDesignation(lead.getContact().getDesignation() != null ? lead.getContact().getDesignation() : lead.getDesignation());
         } else {
             response.setContactPhone(lead.getPhone());
             response.setContactEmail(lead.getEmail());
+            response.setDesignation(lead.getDesignation());
         }
         if (lead.getOwnerAdmin() != null) {
             response.setOwnerAdminId(lead.getOwnerAdmin().getId());

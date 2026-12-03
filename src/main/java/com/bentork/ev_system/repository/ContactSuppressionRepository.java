@@ -4,6 +4,9 @@ import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import com.bentork.ev_system.model.ContactSuppression;
@@ -33,4 +36,8 @@ public interface ContactSuppressionRepository extends JpaRepository<ContactSuppr
 
     // Check if phone is suppressed globally or for a specific campaign
     boolean existsByPhoneAndScopeIn(String phone, List<String> scopes);
+
+    @Modifying
+    @Query("UPDATE ContactSuppression cs SET cs.lead = null WHERE cs.lead.id = :leadId")
+    void nullifyLead(@Param("leadId") Long leadId);
 }

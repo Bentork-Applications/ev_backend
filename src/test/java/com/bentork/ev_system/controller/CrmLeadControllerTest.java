@@ -20,6 +20,7 @@ import com.bentork.ev_system.dto.request.BulkLeadTagDTO;
 import com.bentork.ev_system.dto.request.CombinedCallLeadDTO;
 import com.bentork.ev_system.dto.request.CreateLeadDTO;
 import com.bentork.ev_system.dto.request.LostRequestDTO;
+import com.bentork.ev_system.dto.request.UpdateLeadDTO;
 import com.bentork.ev_system.dto.response.BulkOperationResponse;
 import com.bentork.ev_system.dto.response.CsvImportResponse;
 import com.bentork.ev_system.dto.response.LeadResponse;
@@ -30,7 +31,10 @@ import com.bentork.ev_system.service.OpportunityService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -245,5 +249,34 @@ class CrmLeadControllerTest {
                         .content(objectMapper.writeValueAsString(dto)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.status").value(409));
+    }
+
+    @Test
+    @DisplayName("PUT /api/crm/leads/{id} and DELETE /api/crm/leads/{id} work and map 409/404")
+    void testUpdateAndDeleteLeadEndpoints() throws Exception {
+        LeadResponse updated = new LeadResponse();
+        updated.setId(12L);
+        updated.setTitle("Updated Lead");
+        updated.setDesignation("CTO");
+        updated.setProductInterest("48V Battery");
+
+        when(leadService.updateLead(eq(12L), any(UpdateLeadDTO.class), anyString())).thenReturn(updated);
+
+        mockMvc.perform(put("/api/crm/leads/12")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Updated Lead\",\"designation\":\"CTO\",\"productInterest\":\"48V Battery\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(12))
+                .andExpect(jsonPath("$.designation").value("CTO"))
+                .andExpect(jsonPath("$.productInterest").value("48V Battery"));
+
+        doNothing().when(leadService).deleteLead(eq(12L), anyString());
+        mockMvc.perform(delete("/api/crm/leads/12"))
+                .andExpect(status().isOk());
+
+        doThrow(new IllegalArgumentException("Lead not found with ID: 999"))
+                .when(leadService).deleteLead(eq(999L), anyString());
+        mockMvc.perform(delete("/api/crm/leads/999"))
+                .andExpect(status().isNotFound());
     }
 }

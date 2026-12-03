@@ -7,6 +7,7 @@ import lombok.Data;
 @Data
 public class CrmPaymentResponse {
 
+    private Long paymentId;
     private Long orderId;
     private String orderNumber;
     private Double amountPaid;
@@ -16,6 +17,7 @@ public class CrmPaymentResponse {
     private String paymentStatus;
     private String paymentMethod;
     private String referenceNumber;
+    private String notes;
     private String recordedByAdminEmail;
     private LocalDateTime recordedAt;
 }

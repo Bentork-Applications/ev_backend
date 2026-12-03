@@ -101,6 +101,10 @@ public class Lead {
 
     private String email;                   // Direct email for campaign messaging
 
+    private String designation;             // Contact/lead designation fallback
+
+    private String productInterest;         // Product(s) of interest captured on lead creation/edit
+
     @Column(columnDefinition = "boolean default false")
     private boolean optedOut = false;        // Global WhatsApp opt-out flag
 

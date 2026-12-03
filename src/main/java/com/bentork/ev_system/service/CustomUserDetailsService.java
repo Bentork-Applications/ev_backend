@@ -69,6 +69,9 @@ public class CustomUserDetailsService implements UserDetailsService {
             }
 
             String role = admin.getRole();
+            if (role == null || role.trim().isEmpty()) {
+                throw new DisabledException("Your account role has not been assigned yet. Please contact an administrator.");
+            }
             return new org.springframework.security.core.userdetails.User(
                     admin.getEmail(),
                     admin.getPassword(),

@@ -3,7 +3,8 @@ package com.bentork.ev_system.controller;
 import com.bentork.ev_system.dto.request.AdminLoginRequest;
 import com.bentork.ev_system.dto.request.AdminSignupRequest;
 import com.bentork.ev_system.dto.request.UpdateRoleRequest;
-import com.bentork.ev_system.model.Admin;
+import com.bentork.ev_system.dto.response.AdminResponse;
+import com.bentork.ev_system.dto.response.StaffCountResponse;
 import com.bentork.ev_system.service.interfaces.IAdminAuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -29,13 +30,22 @@ public class AdminAuthController {
     public ResponseEntity<?> loginAdmin(@Valid @RequestBody AdminLoginRequest request) {
         return ResponseEntity.ok(adminAuthService.login(request));
     }
+
+    @PreAuthorize("hasAuthority('ADMIN')")
     @GetMapping("/alladmin")
-    public ResponseEntity<List<Admin>> getAllAdmin() {
+    public ResponseEntity<List<AdminResponse>> getAllAdmin() {
         return ResponseEntity.ok(adminAuthService.getAllAdmins());
     }
 
+    @PreAuthorize("hasAuthority('ADMIN')")
+    @GetMapping("/staff-count")
+    public ResponseEntity<StaffCountResponse> getStaffCount() {
+        return ResponseEntity.ok(adminAuthService.getStaffCount());
+    }
+
+    @PreAuthorize("hasAuthority('ADMIN')")
     @PutMapping("/update-role")
-    public ResponseEntity<?> updateRole(@RequestBody UpdateRoleRequest request) {
+    public ResponseEntity<?> updateRole(@Valid @RequestBody UpdateRoleRequest request) {
         return ResponseEntity.ok(adminAuthService.updateRole(request));
     }
 

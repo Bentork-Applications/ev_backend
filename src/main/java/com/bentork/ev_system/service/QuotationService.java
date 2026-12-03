@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.bentork.ev_system.dto.request.CreateQuotationDTO;
+import com.bentork.ev_system.dto.request.UpdateQuotationDTO;
 import com.bentork.ev_system.dto.response.PagedResponse;
 import com.bentork.ev_system.dto.response.QuotationResponse;
 import com.bentork.ev_system.enums.OpportunityStage;
@@ -65,7 +66,7 @@ public class QuotationService {
         quotation.setCreatedByAdminEmail(adminEmail);
 
         if (dto.getValidUntil() != null && !dto.getValidUntil().isEmpty()) {
-            quotation.setValidUntil(LocalDate.parse(dto.getValidUntil()));
+            quotation.setValidUntil(parseDate(dto.getValidUntil()));
         }
         if (dto.getOpportunityId() != null) {
             Opportunity opp = opportunityRepository.findById(dto.getOpportunityId())
@@ -73,9 +74,111 @@ public class QuotationService {
             quotation.setOpportunity(opp);
         }
 
-        // Build line items
-        double totalAmount = 0;
-        for (CreateQuotationDTO.QuotationLineItemDTO itemDto : dto.getItems()) {
+        // Build line items and calculate totals
+        populateLineItemsAndTotals(quotation, dto.getItems());
+
+        Quotation saved = quotationRepository.save(quotation);
+        log.info("Quotation {} created by {}", saved.getQuoteNumber(), adminEmail);
+        return mapToResponse(saved);
+    }
+
+    /**
+     * Update an existing Quotation (allowed in DRAFT or SENT status unless converted to an Order).
+     * Rebuilds line items and recalculates totalAmount / finalAmount.
+     */
+    @Transactional
+    public QuotationResponse updateQuotation(Long id, UpdateQuotationDTO dto, String adminEmail) {
+        if (dto == null) {
+            throw new IllegalArgumentException("Update payload is required");
+        }
+        Quotation quotation = findById(id);
+
+        if (QuotationStatus.ACCEPTED.matches(quotation.getStatus())
+                || QuotationStatus.REJECTED.matches(quotation.getStatus())
+                || QuotationStatus.EXPIRED.matches(quotation.getStatus())) {
+            throw new IllegalStateException("Cannot edit quotation in '" + quotation.getStatus() + "' status");
+        }
+        if (orderRepository.findByPiNumber(quotation.getQuoteNumber()).isPresent()) {
+            throw new IllegalStateException("Cannot edit quotation " + quotation.getQuoteNumber() + " already converted to an order");
+        }
+
+        if (dto.getCompanyId() != null) {
+            SalesCompany company = companyRepository.findById(dto.getCompanyId())
+                    .orElseThrow(() -> new IllegalArgumentException("Company not found"));
+            quotation.setCompany(company);
+        }
+        if (dto.getOpportunityId() != null) {
+            if (dto.getOpportunityId() <= 0) {
+                quotation.setOpportunity(null);
+            } else {
+                Opportunity opp = opportunityRepository.findById(dto.getOpportunityId())
+                        .orElseThrow(() -> new IllegalArgumentException("Opportunity not found"));
+                quotation.setOpportunity(opp);
+            }
+        }
+        if (dto.getDiscount() != null) {
+            quotation.setDiscount(dto.getDiscount());
+        }
+        if (dto.getTermsAndConditions() != null) {
+            quotation.setTermsAndConditions(dto.getTermsAndConditions());
+        }
+        if (dto.getValidUntil() != null) {
+            quotation.setValidUntil(dto.getValidUntil().trim().isEmpty() ? null : parseDate(dto.getValidUntil()));
+        }
+
+        if (dto.getItems() != null) {
+            if (dto.getItems().isEmpty()) {
+                throw new IllegalArgumentException("Quotation must have at least one line item");
+            }
+            quotation.getItems().clear();
+            populateLineItemsAndTotals(quotation, dto.getItems());
+        } else {
+            double total = quotation.getTotalAmount() != null ? quotation.getTotalAmount() : 0.0;
+            double discountAmount = quotation.getDiscount() != null ? quotation.getDiscount() : 0.0;
+            quotation.setFinalAmount(Math.max(0.0, total - discountAmount));
+        }
+
+        if (QuotationStatus.SENT.matches(quotation.getStatus())) {
+            int currentVersion = quotation.getVersion() != null ? quotation.getVersion() : 1;
+            quotation.setVersion(currentVersion + 1);
+        }
+
+        Quotation saved = quotationRepository.save(quotation);
+        log.info("Quotation {} updated by {} (version {})", saved.getQuoteNumber(), adminEmail, saved.getVersion());
+        return mapToResponse(saved);
+    }
+
+    /**
+     * Delete a Quotation unless it is ACCEPTED or already converted to an Order.
+     */
+    @Transactional
+    public void deleteQuotation(Long id, String adminEmail) {
+        Quotation quotation = findById(id);
+
+        if (QuotationStatus.ACCEPTED.matches(quotation.getStatus())) {
+            throw new IllegalStateException("Cannot delete an ACCEPTED quotation");
+        }
+        if (orderRepository.findByPiNumber(quotation.getQuoteNumber()).isPresent()) {
+            throw new IllegalStateException(
+                    "Cannot delete quotation " + quotation.getQuoteNumber() + " because an Order is linked to it");
+        }
+
+        quotationRepository.delete(quotation);
+        log.info("Quotation {} (ID: {}) deleted by {}", quotation.getQuoteNumber(), id, adminEmail);
+    }
+
+    private void populateLineItemsAndTotals(Quotation quotation, List<CreateQuotationDTO.QuotationLineItemDTO> itemDtos) {
+        if (itemDtos == null || itemDtos.isEmpty()) {
+            throw new IllegalArgumentException("At least one quotation line item is required");
+        }
+        double totalAmount = 0.0;
+        for (CreateQuotationDTO.QuotationLineItemDTO itemDto : itemDtos) {
+            if (itemDto.getQuantity() == null || itemDto.getQuantity() <= 0) {
+                throw new IllegalArgumentException("Item quantity must be greater than zero");
+            }
+            if (itemDto.getUnitPrice() == null || itemDto.getUnitPrice() < 0) {
+                throw new IllegalArgumentException("Item unit price must be non-negative");
+            }
             QuotationItem item = new QuotationItem();
             item.setQuotation(quotation);
             item.setQuantity(itemDto.getQuantity());
@@ -98,11 +201,15 @@ public class QuotationService {
 
         quotation.setTotalAmount(totalAmount);
         double discountAmount = quotation.getDiscount() != null ? quotation.getDiscount() : 0.0;
-        quotation.setFinalAmount(totalAmount - discountAmount);
+        quotation.setFinalAmount(Math.max(0.0, totalAmount - discountAmount));
+    }
 
-        Quotation saved = quotationRepository.save(quotation);
-        log.info("Quotation {} created by {}", saved.getQuoteNumber(), adminEmail);
-        return mapToResponse(saved);
+    private LocalDate parseDate(String rawDate) {
+        String trimmed = rawDate.trim();
+        if (trimmed.length() > 10 && trimmed.charAt(10) == 'T') {
+            return LocalDate.parse(trimmed.substring(0, 10));
+        }
+        return LocalDate.parse(trimmed);
     }
 
     public QuotationResponse markAsSent(Long quotationId) {

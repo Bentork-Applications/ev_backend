@@ -67,6 +67,11 @@ public class Order {
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<OrderTracking> trackingUpdates = new ArrayList<>();
 
+    // ==================== ORDER PAYMENTS ====================
+
+    @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<OrderPayment> payments = new ArrayList<>();
+
     @Column(nullable = false)
     private String mobileNumber;
 
@@ -455,5 +460,13 @@ public class Order {
 
     public void setTrackingUpdates(List<OrderTracking> trackingUpdates) {
         this.trackingUpdates = trackingUpdates;
+    }
+
+    public List<OrderPayment> getPayments() {
+        return payments;
+    }
+
+    public void setPayments(List<OrderPayment> payments) {
+        this.payments = payments;
     }
 }

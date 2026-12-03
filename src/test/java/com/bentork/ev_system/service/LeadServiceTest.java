@@ -22,6 +22,7 @@ import com.bentork.ev_system.dto.request.AdminLostActionDTO;
 import com.bentork.ev_system.dto.request.CombinedCallLeadDTO;
 import com.bentork.ev_system.dto.request.CreateLeadDTO;
 import com.bentork.ev_system.dto.request.LostRequestDTO;
+import com.bentork.ev_system.dto.request.UpdateLeadDTO;
 import com.bentork.ev_system.dto.request.UpdateLeadStatusDTO;
 import com.bentork.ev_system.dto.response.CsvImportResponse;
 import com.bentork.ev_system.dto.response.LeadResponse;
@@ -56,6 +57,8 @@ class LeadServiceTest {
     private AdminRepository adminRepository;
     @Mock
     private IAdminNotificationService adminNotificationService;
+    @Mock
+    private LeadCascadeCleanupService leadCascadeCleanupService;
 
     private DuplicateMatchingService duplicateMatchingService;
     private LeadService leadService;
@@ -73,7 +76,8 @@ class LeadServiceTest {
                 activityRepository,
                 adminRepository,
                 duplicateMatchingService,
-                adminNotificationService);
+                adminNotificationService,
+                leadCascadeCleanupService);
 
         salesAdmin = new Admin();
         salesAdmin.setId(10L);
@@ -360,5 +364,131 @@ class LeadServiceTest {
         assertEquals("qualified", revoked.getStatus());
         assertEquals("REVOKED", revoked.getLostApprovalStatus());
         assertEquals(1L, revoked.getLostRevokedByAdminId());
+    }
+
+    @Test
+    @DisplayName("createLead should persist companyName, designation, and productInterest")
+    void testCreateLead_WithCompanyNameDesignationAndProductInterest() {
+        when(adminRepository.findByEmail("rahul@bentork.com")).thenReturn(Optional.of(salesAdmin));
+        when(companyRepository.findFirstByNameIgnoreCaseAndActiveTrue("Fleet EV Ltd")).thenReturn(Optional.empty());
+        when(companyRepository.findByNameContainingIgnoreCaseAndActiveTrue("Fleet EV Ltd")).thenReturn(List.of());
+        when(companyRepository.save(any(SalesCompany.class))).thenAnswer(inv -> {
+            SalesCompany c = inv.getArgument(0);
+            c.setId(77L);
+            return c;
+        });
+        when(leadRepository.findFirstByPhoneInOrderByCreatedAtDesc(anyCollection())).thenReturn(Optional.empty());
+        when(leadRepository.findFirstByContactPhoneInOrderByCreatedAtDesc(anyCollection())).thenReturn(Optional.empty());
+        when(contactRepository.findFirstByPhoneIn(anyCollection())).thenReturn(Optional.empty());
+        when(leadRepository.findFirstByEmailIgnoreCaseOrderByCreatedAtDesc("vp@fleet.com")).thenReturn(Optional.empty());
+        when(leadRepository.findFirstByContactEmailIgnoreCaseOrderByCreatedAtDesc("vp@fleet.com")).thenReturn(Optional.empty());
+        when(contactRepository.findByEmailIgnoreCase("vp@fleet.com")).thenReturn(Optional.empty());
+        when(contactRepository.saveAndFlush(any(SalesContact.class))).thenAnswer(inv -> {
+            SalesContact sc = inv.getArgument(0);
+            sc.setId(88L);
+            return sc;
+        });
+        when(leadRepository.saveAndFlush(any(Lead.class))).thenAnswer(inv -> {
+            Lead l = inv.getArgument(0);
+            l.setId(101L);
+            return l;
+        });
+
+        CreateLeadDTO dto = new CreateLeadDTO();
+        dto.setTitle("72V Pack Enquiry");
+        dto.setSource("website");
+        dto.setCompanyName("Fleet EV Ltd");
+        dto.setContactName("Anil");
+        dto.setDesignation("VP Procurement");
+        dto.setProductInterest("72V 40Ah LFP Battery");
+        dto.setPhone("9811122233");
+        dto.setEmail("vp@fleet.com");
+
+        LeadResponse response = leadService.createLead(dto, "rahul@bentork.com");
+
+        assertEquals(77L, response.getCompanyId());
+        assertEquals("Fleet EV Ltd", response.getCompanyName());
+        assertEquals("VP Procurement", response.getDesignation());
+        assertEquals("72V 40Ah LFP Battery", response.getProductInterest());
+    }
+
+    @Test
+    @DisplayName("updateLead should allow keeping own phone and block colliding with another lead")
+    void testUpdateLead_DuplicateCheckExcludesSelf() {
+        SalesContact existingContact = new SalesContact();
+        existingContact.setId(12L);
+        existingContact.setName("Meera");
+        existingContact.setPhone("919876543210");
+        existingContact.setEmail("meera@ev.com");
+
+        Lead existing = new Lead();
+        existing.setId(300L);
+        existing.setLeadNumber("LD-300");
+        existing.setTitle("Old Title");
+        existing.setStatus("new");
+        existing.setPhone("919876543210");
+        existing.setEmail("meera@ev.com");
+        existing.setContact(existingContact);
+        existing.setOwnerAdmin(salesAdmin);
+
+        when(leadRepository.findById(300L)).thenReturn(Optional.of(existing));
+        when(adminRepository.findByEmail("rahul@bentork.com")).thenReturn(Optional.of(salesAdmin));
+        when(contactRepository.saveAndFlush(any(SalesContact.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(leadRepository.saveAndFlush(any(Lead.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UpdateLeadDTO dto = new UpdateLeadDTO();
+        dto.setTitle("Updated Title");
+        dto.setPhone("9876543210"); // Same lead's phone (different format) -> no self-conflict
+        dto.setDesignation("Director");
+        dto.setProductInterest("60kW DC Charger");
+
+        LeadResponse updated = leadService.updateLead(300L, dto, "rahul@bentork.com");
+        assertEquals("Updated Title", updated.getTitle());
+        assertEquals("Director", updated.getDesignation());
+        assertEquals("60kW DC Charger", updated.getProductInterest());
+
+        // Now simulate phone collision with another lead (id=999)
+        Lead anotherLead = new Lead();
+        anotherLead.setId(999L);
+        anotherLead.setLeadNumber("LD-999");
+        when(leadRepository.findFirstByPhoneInAndIdNotOrderByCreatedAtDesc(anyCollection(), eq(300L)))
+                .thenReturn(Optional.of(anotherLead));
+
+        UpdateLeadDTO conflictDto = new UpdateLeadDTO();
+        conflictDto.setPhone("9999988888");
+        assertThrows(DuplicateLeadException.class,
+                () -> leadService.updateLead(300L, conflictDto, "rahul@bentork.com"));
+    }
+
+    @Test
+    @DisplayName("deleteLead should invoke cascade cleanup before deleting lead")
+    void testDeleteLead_CleansDependenciesFirst() {
+        Lead lead = new Lead();
+        lead.setId(404L);
+        lead.setLeadNumber("LD-404");
+        when(leadRepository.findById(404L)).thenReturn(Optional.of(lead));
+
+        leadService.deleteLead(404L, "admin@bentork.com");
+
+        verify(leadCascadeCleanupService).cleanupDependenciesBeforeDelete(404L);
+        verify(leadRepository).delete(lead);
+    }
+
+    @Test
+    @DisplayName("getIndiaMartLeads should return mapped IndiaMART leads")
+    void testGetIndiaMartLeads() {
+        Lead imLead = new Lead();
+        imLead.setId(501L);
+        imLead.setLeadNumber("IM-501");
+        imLead.setTitle("IndiaMART Charger Lead");
+        imLead.setSource("IndiaMART");
+        imLead.setIndiaMartLeadId("UQ-501");
+
+        when(leadRepository.findIndiaMartLeads()).thenReturn(List.of(imLead));
+
+        List<LeadResponse> leads = leadService.getIndiaMartLeads();
+        assertEquals(1, leads.size());
+        assertEquals("IM-501", leads.get(0).getLeadNumber());
+        assertEquals("UQ-501", leads.get(0).getIndiaMartLeadId());
     }
 }

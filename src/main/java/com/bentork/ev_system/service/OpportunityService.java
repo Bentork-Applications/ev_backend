@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.bentork.ev_system.dto.request.AdminLostActionDTO;
 import com.bentork.ev_system.dto.request.CreateOpportunityDTO;
 import com.bentork.ev_system.dto.request.LostRequestDTO;
+import com.bentork.ev_system.dto.request.UpdateOpportunityDTO;
 import com.bentork.ev_system.dto.request.UpdateOpportunityStageDTO;
 import com.bentork.ev_system.dto.response.OpportunityResponse;
 import com.bentork.ev_system.enums.LeadStatus;
@@ -25,9 +26,11 @@ import com.bentork.ev_system.model.Lead;
 import com.bentork.ev_system.model.Opportunity;
 import com.bentork.ev_system.model.SalesCompany;
 import com.bentork.ev_system.model.SalesContact;
+import com.bentork.ev_system.repository.ActivityRepository;
 import com.bentork.ev_system.repository.AdminRepository;
 import com.bentork.ev_system.repository.LeadRepository;
 import com.bentork.ev_system.repository.OpportunityRepository;
+import com.bentork.ev_system.repository.QuotationRepository;
 import com.bentork.ev_system.repository.SalesCompanyRepository;
 import com.bentork.ev_system.repository.SalesContactRepository;
 import com.bentork.ev_system.service.interfaces.IAdminNotificationService;
@@ -46,6 +49,8 @@ public class OpportunityService {
     private final SalesContactRepository contactRepository;
     private final AdminRepository adminRepository;
     private final IAdminNotificationService adminNotificationService;
+    private final QuotationRepository quotationRepository;
+    private final ActivityRepository activityRepository;
 
     @Transactional
     public OpportunityResponse createOpportunity(CreateOpportunityDTO dto, String adminEmail) {
@@ -81,6 +86,107 @@ public class OpportunityService {
         Opportunity saved = opportunityRepository.save(opp);
         log.info("Opportunity {} '{}' created by {}", saved.getOpportunityNumber(), saved.getTitle(), adminEmail);
         return mapToResponse(saved);
+    }
+
+    /**
+     * Update an existing Opportunity's fields. Stage transitions are routed through
+     * {@link #updateStage(Long, UpdateOpportunityStageDTO, String)} so Lost Approval rules apply.
+     */
+    @Transactional
+    public OpportunityResponse updateOpportunity(Long id, UpdateOpportunityDTO dto, String adminEmail) {
+        if (dto == null) {
+            throw new IllegalArgumentException("Update payload is required");
+        }
+        Opportunity opp = findById(id);
+
+        if (dto.getStage() != null && !dto.getStage().trim().isEmpty()
+                && !dto.getStage().trim().equalsIgnoreCase(opp.getStage())) {
+            UpdateOpportunityStageDTO stageDto = new UpdateOpportunityStageDTO();
+            stageDto.setStage(dto.getStage());
+            stageDto.setLostReason(dto.getLostReason());
+            updateStage(id, stageDto, adminEmail);
+            opp = findById(id);
+        } else if ("PENDING".equalsIgnoreCase(opp.getLostApprovalStatus())) {
+            throw new IllegalStateException("Cannot edit opportunity while a Lost Request is pending admin approval");
+        }
+
+        if (dto.getTitle() != null && !dto.getTitle().trim().isEmpty()) {
+            opp.setTitle(dto.getTitle().trim());
+        }
+        if (dto.getCompanyId() != null) {
+            SalesCompany company = companyRepository.findById(dto.getCompanyId())
+                    .orElseThrow(() -> new IllegalArgumentException("Company not found"));
+            opp.setCompany(company);
+        }
+        if (dto.getContactId() != null) {
+            if (dto.getContactId() <= 0) {
+                opp.setContact(null);
+            } else {
+                SalesContact contact = contactRepository.findById(dto.getContactId())
+                        .orElseThrow(() -> new IllegalArgumentException("Contact not found"));
+                opp.setContact(contact);
+            }
+        }
+        if (dto.getLeadId() != null) {
+            if (dto.getLeadId() <= 0) {
+                opp.setLead(null);
+            } else {
+                Lead lead = leadRepository.findById(dto.getLeadId())
+                        .orElseThrow(() -> new IllegalArgumentException("Lead not found"));
+                opp.setLead(lead);
+            }
+        }
+        if (dto.getValue() != null) {
+            opp.setValue(dto.getValue());
+        }
+        if (dto.getExpectedCloseDate() != null) {
+            String dateStr = dto.getExpectedCloseDate().trim();
+            if (dateStr.isEmpty()) {
+                opp.setExpectedCloseDate(null);
+            } else if (dateStr.length() > 10 && dateStr.charAt(10) == 'T') {
+                opp.setExpectedCloseDate(LocalDate.parse(dateStr.substring(0, 10)));
+            } else {
+                opp.setExpectedCloseDate(LocalDate.parse(dateStr));
+            }
+        }
+        if (dto.getProbability() != null) {
+            if (dto.getProbability() < 0 || dto.getProbability() > 100) {
+                throw new IllegalArgumentException("Probability must be between 0 and 100");
+            }
+            opp.setProbability(dto.getProbability());
+        }
+        if (dto.getNotes() != null) {
+            opp.setNotes(dto.getNotes());
+        }
+        if (dto.getOwnerAdminId() != null) {
+            Admin owner = adminRepository.findById(dto.getOwnerAdminId())
+                    .orElseThrow(() -> new IllegalArgumentException("Owner admin not found with ID: " + dto.getOwnerAdminId()));
+            opp.setOwnerAdmin(owner);
+        }
+
+        Opportunity saved = opportunityRepository.save(opp);
+        log.info("Opportunity {} updated by {}", saved.getOpportunityNumber(), adminEmail);
+        return mapToResponse(saved);
+    }
+
+    /**
+     * Delete an Opportunity if it is not WON / linked to an Order, cleaning up dependent references.
+     */
+    @Transactional
+    public void deleteOpportunity(Long id, String adminEmail) {
+        Opportunity opp = findById(id);
+
+        if (opp.getLinkedOrderId() != null || OpportunityStage.WON.matches(opp.getStage())) {
+            throw new IllegalStateException(
+                    "Cannot delete a WON opportunity or one linked to Order ID: " + opp.getLinkedOrderId());
+        }
+
+        quotationRepository.nullifyOpportunity(id);
+        activityRepository.nullifyOpportunity(id);
+        leadRepository.clearConvertedOpportunity(id);
+
+        opportunityRepository.delete(opp);
+        log.info("Opportunity {} (ID: {}) deleted by {}", opp.getOpportunityNumber(), id, adminEmail);
     }
 
     /**
@@ -168,11 +274,17 @@ public class OpportunityService {
                 throw new IllegalArgumentException(
                         "Only an ADMIN can directly mark an opportunity as lost. Please submit a lost request for admin approval.");
             }
+            if (dto.getLostReason() == null || dto.getLostReason().trim().isEmpty()) {
+                throw new IllegalArgumentException("Lost reason is required when marking an opportunity as lost");
+            }
             opp.setPreviousStage(opp.getStage());
-            opp.setLostReason(dto.getLostReason());
+            opp.setLostReason(dto.getLostReason().trim());
             opp.setLostApprovalStatus("APPROVED");
             opp.setLostApprovedByAdmin(actingAdmin);
             opp.setLostApprovedAt(LocalDateTime.now());
+            opp.setLostRevokedByAdmin(null);
+            opp.setLostRevokedAt(null);
+            opp.setLostRevokeReason(null);
         }
 
         opp.setStage(target.getValue());
@@ -331,6 +443,13 @@ public class OpportunityService {
                 .collect(Collectors.toList());
     }
 
+    public List<OpportunityResponse> getLostRequestsByApprovalStatus(String approvalStatus) {
+        String normalized = approvalStatus != null ? approvalStatus.trim().toUpperCase() : "PENDING";
+        return opportunityRepository.findByLostApprovalStatusOrderByLostRequestedAtDesc(normalized).stream()
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+    }
+
     private Admin requireSuperAdmin(String adminEmail) {
         Admin admin = adminRepository.findByEmail(adminEmail)
                 .orElseThrow(() -> new IllegalArgumentException("Admin not found"));
@@ -434,10 +553,26 @@ public class OpportunityService {
         if (opp.getContact() != null) {
             response.setContactId(opp.getContact().getId());
             response.setContactName(opp.getContact().getName());
+            response.setContactPhone(opp.getContact().getPhone());
+            response.setContactEmail(opp.getContact().getEmail());
         }
         if (opp.getLead() != null) {
             response.setLeadId(opp.getLead().getId());
             response.setLeadNumber(opp.getLead().getLeadNumber());
+            if (isBlank(response.getContactPhone())) {
+                response.setContactPhone(opp.getLead().getPhone());
+            }
+            if (isBlank(response.getContactEmail())) {
+                response.setContactEmail(opp.getLead().getEmail());
+            }
+        }
+        if (opp.getCompany() != null) {
+            if (isBlank(response.getContactPhone())) {
+                response.setContactPhone(opp.getCompany().getPhone());
+            }
+            if (isBlank(response.getContactEmail())) {
+                response.setContactEmail(opp.getCompany().getEmail());
+            }
         }
         if (opp.getOwnerAdmin() != null) {
             response.setOwnerAdminId(opp.getOwnerAdmin().getId());
@@ -457,5 +592,9 @@ public class OpportunityService {
         }
 
         return response;
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
     }
 }

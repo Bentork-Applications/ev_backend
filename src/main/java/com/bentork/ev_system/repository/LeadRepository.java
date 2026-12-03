@@ -46,11 +46,19 @@ public interface LeadRepository extends JpaRepository<Lead, Long> {
 
     Optional<Lead> findFirstByPhoneInOrderByCreatedAtDesc(Collection<String> phones);
 
+    Optional<Lead> findFirstByPhoneInAndIdNotOrderByCreatedAtDesc(Collection<String> phones, Long id);
+
     Optional<Lead> findFirstByContactPhoneInOrderByCreatedAtDesc(Collection<String> phones);
+
+    Optional<Lead> findFirstByContactPhoneInAndIdNotOrderByCreatedAtDesc(Collection<String> phones, Long id);
 
     Optional<Lead> findFirstByEmailIgnoreCaseOrderByCreatedAtDesc(String email);
 
+    Optional<Lead> findFirstByEmailIgnoreCaseAndIdNotOrderByCreatedAtDesc(String email, Long id);
+
     Optional<Lead> findFirstByContactEmailIgnoreCaseOrderByCreatedAtDesc(String email);
+
+    Optional<Lead> findFirstByContactEmailIgnoreCaseAndIdNotOrderByCreatedAtDesc(String email, Long id);
 
     Optional<Lead> findFirstByContactIdOrderByCreatedAtDesc(Long contactId);
 
@@ -106,5 +114,15 @@ public interface LeadRepository extends JpaRepository<Lead, Long> {
     @Modifying
     @Query("UPDATE Lead l SET l.contact = null WHERE l.contact.id = :contactId")
     void nullifyContact(@Param("contactId") Long contactId);
+
+    @Modifying
+    @Query("UPDATE Lead l SET l.convertedToOpportunityId = null WHERE l.convertedToOpportunityId = :opportunityId")
+    void clearConvertedOpportunity(@Param("opportunityId") Long opportunityId);
+
+    @Query("SELECT l FROM Lead l WHERE LOWER(l.source) = 'indiamart' OR l.indiaMartLeadId IS NOT NULL ORDER BY l.createdAt DESC")
+    List<Lead> findIndiaMartLeads();
+
+    @Query("SELECT l FROM Lead l WHERE LOWER(l.source) = 'indiamart' OR l.indiaMartLeadId IS NOT NULL ORDER BY l.createdAt DESC")
+    Page<Lead> findIndiaMartLeadsPaged(Pageable pageable);
 }
 

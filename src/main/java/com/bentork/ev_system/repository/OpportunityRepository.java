@@ -71,4 +71,8 @@ public interface OpportunityRepository extends JpaRepository<Opportunity, Long> 
     @Modifying
     @Query("UPDATE Opportunity o SET o.contact = null WHERE o.contact.id = :contactId")
     void nullifyContact(@Param("contactId") Long contactId);
+
+    @Modifying
+    @Query("UPDATE Opportunity o SET o.lead = null WHERE o.lead.id = :leadId")
+    void nullifyLead(@Param("leadId") Long leadId);
 }

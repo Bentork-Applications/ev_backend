@@ -2,64 +2,60 @@ package com.bentork.ev_system.controller;
 
 import com.bentork.ev_system.dto.request.AdminNotificationDTO;
 import com.bentork.ev_system.dto.request.FcmTokenDTO;
-import com.bentork.ev_system.model.Admin;
-import com.bentork.ev_system.repository.AdminRepository;
 import com.bentork.ev_system.service.interfaces.IAdminNotificationService;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/admin/notifications")
+@PreAuthorize("hasAnyAuthority('ADMIN', 'ADMIN_STAFF', 'SALES_ADMIN', 'PRODUCTION_ADMIN', 'SCM_ADMIN', 'DEALER')")
 public class AdminNotificationController {
 
     private final IAdminNotificationService notificationService;
-    private final AdminRepository adminRepository; // 1. Added Repository
 
-    // 2. Constructor Injection
-    public AdminNotificationController(IAdminNotificationService notificationService,
-            AdminRepository adminRepository) {
+    public AdminNotificationController(IAdminNotificationService notificationService) {
         this.notificationService = notificationService;
-        this.adminRepository = adminRepository;
     }
 
-    // --- NEW ENDPOINT: Register Admin FCM Token ---
-    @PostMapping("/{adminId}/fcm-token")
+    // --- Register Admin FCM Token (strictly own account only) ---
+    @PostMapping("/{adminId:[0-9]+}/fcm-token")
     public ResponseEntity<?> registerAdminFcmToken(
             @PathVariable Long adminId,
             @RequestBody FcmTokenDTO tokenDto) {
 
-        if (tokenDto.getFcmToken() == null || tokenDto.getFcmToken().isEmpty()) {
+        if (tokenDto == null || tokenDto.getFcmToken() == null || tokenDto.getFcmToken().trim().isEmpty()) {
             return ResponseEntity.badRequest().body("Token cannot be empty");
         }
 
-        try {
-            Admin admin = adminRepository.findById(adminId)
-                    .orElseThrow(() -> new RuntimeException("Admin not found"));
-
-            admin.setFcmToken(tokenDto.getFcmToken());
-            adminRepository.save(admin);
-
-            return ResponseEntity.ok("Admin FCM Token registered successfully");
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body("Error registering token: " + e.getMessage());
-        }
+        notificationService.registerFcmTokenForAdmin(adminId, tokenDto.getFcmToken(), getCurrentUserEmail());
+        return ResponseEntity.ok("Admin FCM Token registered successfully");
     }
 
-    // --- EXISTING ENDPOINTS ---
+    // --- Get notifications for the authenticated admin ---
+    @GetMapping("/my")
+    public List<AdminNotificationDTO> getMyNotifications() {
+        return notificationService.getMyNotifications(getCurrentUserEmail());
+    }
 
-    // Get all notifications for a given admin
-    @GetMapping("/{adminId}")
+    // Get all notifications for a given admin (strictly own account only)
+    @GetMapping("/{adminId:[0-9]+}")
     public List<AdminNotificationDTO> getNotifications(@PathVariable Long adminId) {
-        return notificationService.getNotificationsByAdminId(adminId);
+        return notificationService.getNotificationsForAdmin(adminId, getCurrentUserEmail());
     }
 
-    // Mark a notification as read
-    @PutMapping("/mark-read/{id}")
+    // Mark a notification as read (strictly own notification only)
+    @PutMapping("/mark-read/{id:[0-9]+}")
     public void markNotificationAsRead(@PathVariable Long id) {
-        notificationService.markAsRead(id);
+        notificationService.markAsReadForAdmin(id, getCurrentUserEmail());
+    }
+
+    private String getCurrentUserEmail() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null ? auth.getName() : null;
     }
 }

@@ -31,6 +31,7 @@ public class CombinedCallLeadDTO {
     private String leadTitle;
     private String source; // defaults to "phone_call"
     private Double estimatedValue;
+    private String productInterest;
 
     // Call activity info
     private String callOutcome;

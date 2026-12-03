@@ -14,12 +14,16 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import com.bentork.ev_system.dto.request.AdminLostActionDTO;
 import com.bentork.ev_system.dto.request.LostRequestDTO;
+import com.bentork.ev_system.dto.request.UpdateOpportunityDTO;
 import com.bentork.ev_system.dto.response.OpportunityResponse;
 import com.bentork.ev_system.service.OpportunityService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -96,5 +100,35 @@ class CrmOpportunityControllerTest {
         mockMvc.perform(get("/api/crm/opportunities/lost-requests"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(9));
+    }
+
+    @Test
+    @DisplayName("PUT & DELETE /api/crm/opportunities/{id} and contactPhone/contactEmail serialization")
+    void testUpdateDeleteAndContactFields() throws Exception {
+        OpportunityResponse updated = new OpportunityResponse();
+        updated.setId(15L);
+        updated.setTitle("Updated Opportunity");
+        updated.setContactPhone("919876543210");
+        updated.setContactEmail("buyer@fleet.com");
+
+        when(opportunityService.updateOpportunity(eq(15L), any(UpdateOpportunityDTO.class), anyString()))
+                .thenReturn(updated);
+
+        mockMvc.perform(put("/api/crm/opportunities/15")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Updated Opportunity\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(15))
+                .andExpect(jsonPath("$.contactPhone").value("919876543210"))
+                .andExpect(jsonPath("$.contactEmail").value("buyer@fleet.com"));
+
+        doNothing().when(opportunityService).deleteOpportunity(eq(15L), anyString());
+        mockMvc.perform(delete("/api/crm/opportunities/15"))
+                .andExpect(status().isOk());
+
+        doThrow(new IllegalStateException("Cannot delete a WON opportunity"))
+                .when(opportunityService).deleteOpportunity(eq(16L), anyString());
+        mockMvc.perform(delete("/api/crm/opportunities/16"))
+                .andExpect(status().isConflict());
     }
 }

@@ -12,6 +12,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -28,6 +29,7 @@ import com.bentork.ev_system.dto.request.AdminLostActionDTO;
 import com.bentork.ev_system.dto.request.CombinedCallLeadDTO;
 import com.bentork.ev_system.dto.request.CreateLeadDTO;
 import com.bentork.ev_system.dto.request.LostRequestDTO;
+import com.bentork.ev_system.dto.request.UpdateLeadDTO;
 import com.bentork.ev_system.dto.request.UpdateLeadStatusDTO;
 import com.bentork.ev_system.dto.response.LeadResponse;
 import com.bentork.ev_system.exception.DuplicateLeadException;
@@ -183,6 +185,44 @@ public class CrmLeadController {
         }
     }
 
+    @PutMapping({"/{id:[0-9]+}", "/{id:[0-9]+}/update", "/update/{id:[0-9]+}"})
+    @PreAuthorize("hasAnyAuthority('SALES_ADMIN', 'ADMIN')")
+    public ResponseEntity<?> updateLead(@PathVariable Long id, @RequestBody UpdateLeadDTO dto) {
+        try {
+            return ResponseEntity.ok(leadService.updateLead(id, dto, getCurrentUserEmail()));
+        } catch (DuplicateLeadException e) {
+            return buildDuplicateConflictResponse(e);
+        } catch (DataIntegrityViolationException e) {
+            if (GlobalExceptionHandler.isDuplicateConstraintViolation(e)) {
+                return buildConflictMessageResponse("Duplicate mobile number or email already exists");
+            }
+            return ResponseEntity.badRequest().body("Failed to update lead due to data constraint");
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().toLowerCase().contains("not found")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+            }
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @DeleteMapping({"/{id:[0-9]+}", "/delete/{id:[0-9]+}"})
+    @PreAuthorize("hasAnyAuthority('SALES_ADMIN', 'ADMIN')")
+    public ResponseEntity<?> deleteLead(@PathVariable Long id) {
+        try {
+            leadService.deleteLead(id, getCurrentUserEmail());
+            return ResponseEntity.ok("Lead deleted successfully");
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().toLowerCase().contains("not found")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+            }
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
     @PutMapping("/{id:[0-9]+}/status")
     @PreAuthorize("hasAnyAuthority('SALES_ADMIN', 'ADMIN')")
     public ResponseEntity<?> updateLeadStatus(@PathVariable Long id, @RequestBody UpdateLeadStatusDTO dto) {
@@ -253,7 +293,12 @@ public class CrmLeadController {
      */
     @GetMapping({"/lost-requests", "/pending-lost"})
     @PreAuthorize("hasAuthority('ADMIN')")
-    public ResponseEntity<List<LeadResponse>> getPendingLostRequests() {
+    public ResponseEntity<List<LeadResponse>> getPendingLostRequests(
+            @RequestParam(required = false) String approvalStatus) {
+        if (approvalStatus != null && !approvalStatus.trim().isEmpty()
+                && !"PENDING".equalsIgnoreCase(approvalStatus.trim())) {
+            return ResponseEntity.ok(leadService.getLostRequestsByApprovalStatus(approvalStatus));
+        }
         return ResponseEntity.ok(leadService.getPendingLostRequests());
     }
 

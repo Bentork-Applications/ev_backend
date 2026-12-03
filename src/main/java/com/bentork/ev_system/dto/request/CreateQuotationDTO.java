@@ -2,11 +2,14 @@ package com.bentork.ev_system.dto.request;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import lombok.Getter;
 import lombok.Setter;
 
 @Getter
 @Setter
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class CreateQuotationDTO {
 
     private Long opportunityId;
@@ -18,6 +21,7 @@ public class CreateQuotationDTO {
 
     @Getter
     @Setter
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static class QuotationLineItemDTO {
         private Long productId;
         private String productDescription;

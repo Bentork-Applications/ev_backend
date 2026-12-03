@@ -5,6 +5,8 @@ import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -25,12 +27,14 @@ public class User implements Serializable {
     @Column(unique = true)
     private String email;
     private String mobile;
+    @JsonIgnore
     private String password; // null or blank if using only Google login
     private BigDecimal walletBalance = BigDecimal.ZERO;
     private LocalDateTime createdAt = LocalDateTime.now();
     @Column(length = 500)
     private String imageUrl;
 
+    @JsonIgnore
     @Column(name = "fcm_token", length = 500)
     private String fcmToken;
 

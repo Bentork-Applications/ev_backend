@@ -5,22 +5,33 @@ import com.bentork.ev_system.dto.request.AdminLoginRequest;
 import com.bentork.ev_system.dto.request.AdminSignupRequest;
 import com.bentork.ev_system.dto.request.JwtResponse;
 import com.bentork.ev_system.dto.request.UpdateRoleRequest;
+import com.bentork.ev_system.dto.response.AdminResponse;
+import com.bentork.ev_system.dto.response.StaffCountResponse;
 import com.bentork.ev_system.model.Admin;
 import com.bentork.ev_system.repository.AdminRepository;
 import com.bentork.ev_system.service.interfaces.IAdminAuthService;
+import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class AdminAuthService implements IAdminAuthService {
+
+    private static final Set<String> ALLOWED_ROLES = Set.of(
+            "ADMIN", "DEALER", "ADMIN_STAFF", "SALES_ADMIN", "PRODUCTION_ADMIN", "SCM_ADMIN");
 
     private final AdminRepository adminRepo;
     private final PasswordEncoder passwordEncoder;
@@ -55,17 +66,69 @@ public class AdminAuthService implements IAdminAuthService {
     }
 
     @Override
-    public List<Admin> getAllAdmins() {
-        return adminRepo.findByActiveTrue();
+    public List<AdminResponse> getAllAdmins() {
+        return adminRepo.findByActiveTrue().stream()
+                .map(AdminResponse::fromEntity)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public StaffCountResponse getStaffCount() {
+        long adminCount = adminRepo.countAdminByRoleAndActiveTrue("ADMIN");
+        long adminStaffCount = adminRepo.countAdminByRoleAndActiveTrue("ADMIN_STAFF");
+        long salesAdminCount = adminRepo.countAdminByRoleAndActiveTrue("SALES_ADMIN");
+        long productionAdminCount = adminRepo.countAdminByRoleAndActiveTrue("PRODUCTION_ADMIN");
+        long scmAdminCount = adminRepo.countAdminByRoleAndActiveTrue("SCM_ADMIN");
+        long dealerCount = adminRepo.countAdminByRoleAndActiveTrue("DEALER");
+
+        long totalStaff = adminCount + adminStaffCount + salesAdminCount + productionAdminCount + scmAdminCount;
+        long totalActiveAccounts = totalStaff + dealerCount;
+
+        Map<String, Long> byRole = new LinkedHashMap<>();
+        byRole.put("ADMIN", adminCount);
+        byRole.put("ADMIN_STAFF", adminStaffCount);
+        byRole.put("SALES_ADMIN", salesAdminCount);
+        byRole.put("PRODUCTION_ADMIN", productionAdminCount);
+        byRole.put("SCM_ADMIN", scmAdminCount);
+        byRole.put("DEALER", dealerCount);
+
+        return StaffCountResponse.builder()
+                .totalStaff(totalStaff)
+                .totalActiveAccounts(totalActiveAccounts)
+                .adminCount(adminCount)
+                .adminStaffCount(adminStaffCount)
+                .salesAdminCount(salesAdminCount)
+                .productionAdminCount(productionAdminCount)
+                .scmAdminCount(scmAdminCount)
+                .dealerCount(dealerCount)
+                .byRole(byRole)
+                .build();
     }
 
     @Override
     public String updateRole(UpdateRoleRequest request) {
+        if (request == null || request.getAdminId() == null) {
+            throw new IllegalArgumentException("Admin ID is required");
+        }
+        String normalizedRole = request.getRole() != null ? request.getRole().trim().toUpperCase() : "";
+        if (!ALLOWED_ROLES.contains(normalizedRole)) {
+            throw new IllegalArgumentException("Invalid role: " + request.getRole());
+        }
+
         Admin adminToUpdate = adminRepo.findById(request.getAdminId())
-                .orElseThrow(() -> new RuntimeException("Admin not found"));
-        adminToUpdate.setRole(request.getRole());
+                .orElseThrow(() -> new EntityNotFoundException("Admin not found"));
+
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getName() != null
+                && adminToUpdate.getEmail() != null
+                && adminToUpdate.getEmail().equalsIgnoreCase(auth.getName())
+                && !"ADMIN".equals(normalizedRole)) {
+            throw new IllegalArgumentException("Cannot remove your own ADMIN role");
+        }
+
+        adminToUpdate.setRole(normalizedRole);
         adminRepo.save(adminToUpdate);
-        return "Role updated to " + request.getRole() + " for " + String.valueOf(request.getAdminId());
+        return "Role updated to " + normalizedRole + " for " + String.valueOf(request.getAdminId());
     }
 
     @Override

@@ -12,15 +12,20 @@ import org.springframework.security.access.AccessDeniedException;
 
 import com.bentork.ev_system.dto.request.AdminLostActionDTO;
 import com.bentork.ev_system.dto.request.LostRequestDTO;
+import com.bentork.ev_system.dto.request.UpdateOpportunityDTO;
 import com.bentork.ev_system.dto.request.UpdateOpportunityStageDTO;
 import com.bentork.ev_system.dto.response.OpportunityResponse;
 import com.bentork.ev_system.enums.OpportunityStage;
 import com.bentork.ev_system.model.Admin;
+import com.bentork.ev_system.model.Lead;
 import com.bentork.ev_system.model.Opportunity;
 import com.bentork.ev_system.model.SalesCompany;
+import com.bentork.ev_system.model.SalesContact;
+import com.bentork.ev_system.repository.ActivityRepository;
 import com.bentork.ev_system.repository.AdminRepository;
 import com.bentork.ev_system.repository.LeadRepository;
 import com.bentork.ev_system.repository.OpportunityRepository;
+import com.bentork.ev_system.repository.QuotationRepository;
 import com.bentork.ev_system.repository.SalesCompanyRepository;
 import com.bentork.ev_system.repository.SalesContactRepository;
 import com.bentork.ev_system.service.interfaces.IAdminNotificationService;
@@ -44,6 +49,10 @@ class OpportunityServiceTest {
     private AdminRepository adminRepository;
     @Mock
     private IAdminNotificationService adminNotificationService;
+    @Mock
+    private QuotationRepository quotationRepository;
+    @Mock
+    private ActivityRepository activityRepository;
 
     private OpportunityService opportunityService;
 
@@ -59,7 +68,9 @@ class OpportunityServiceTest {
                 companyRepository,
                 contactRepository,
                 adminRepository,
-                adminNotificationService);
+                adminNotificationService,
+                quotationRepository,
+                activityRepository);
 
         salesAdmin = new Admin();
         salesAdmin.setId(10L);
@@ -216,5 +227,78 @@ class OpportunityServiceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> opportunityService.updateStage(303L, dto, "rahul@bentork.com"));
         verify(opportunityRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("mapToResponse populates contactPhone and contactEmail with Contact -> Lead -> Company fallback")
+    void testMapToResponse_IncludesContactPhoneAndEmail() {
+        SalesContact contact = new SalesContact();
+        contact.setId(15L);
+        contact.setName("Suresh");
+        contact.setPhone("919876543210");
+        contact.setEmail("suresh@acme.com");
+
+        Opportunity opp = new Opportunity();
+        opp.setId(400L);
+        opp.setOpportunityNumber("OPP-400");
+        opp.setTitle("100x Packs");
+        opp.setStage("won");
+        opp.setCompany(company);
+        opp.setContact(contact);
+
+        OpportunityResponse resp = opportunityService.mapToResponse(opp);
+        assertEquals("919876543210", resp.getContactPhone());
+        assertEquals("suresh@acme.com", resp.getContactEmail());
+
+        // Fallback to Lead when Contact is null
+        Lead sourceLead = new Lead();
+        sourceLead.setId(88L);
+        sourceLead.setLeadNumber("LD-88");
+        sourceLead.setPhone("919111222333");
+        sourceLead.setEmail("lead@acme.com");
+
+        Opportunity oppFromLead = new Opportunity();
+        oppFromLead.setId(401L);
+        oppFromLead.setCompany(company);
+        oppFromLead.setLead(sourceLead);
+
+        OpportunityResponse fallbackResp = opportunityService.mapToResponse(oppFromLead);
+        assertEquals("919111222333", fallbackResp.getContactPhone());
+        assertEquals("lead@acme.com", fallbackResp.getContactEmail());
+    }
+
+    @Test
+    @DisplayName("updateOpportunity updates fields and deleteOpportunity cleans FKs or blocks WON/linked orders")
+    void testUpdateAndDeleteOpportunity() {
+        Opportunity opp = new Opportunity();
+        opp.setId(500L);
+        opp.setOpportunityNumber("OPP-500");
+        opp.setTitle("Old Deal");
+        opp.setStage("proposal");
+        opp.setProbability(60);
+        opp.setCompany(company);
+
+        when(opportunityRepository.findById(500L)).thenReturn(Optional.of(opp));
+        when(opportunityRepository.save(any(Opportunity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UpdateOpportunityDTO dto = new UpdateOpportunityDTO();
+        dto.setTitle("Revised Deal");
+        dto.setValue(750000.0);
+        dto.setExpectedCloseDate("2026-12-25");
+
+        OpportunityResponse updated = opportunityService.updateOpportunity(500L, dto, "admin@bentork.com");
+        assertEquals("Revised Deal", updated.getTitle());
+        assertEquals(750000.0, updated.getValue());
+
+        opportunityService.deleteOpportunity(500L, "admin@bentork.com");
+        verify(quotationRepository).nullifyOpportunity(500L);
+        verify(activityRepository).nullifyOpportunity(500L);
+        verify(leadRepository).clearConvertedOpportunity(500L);
+        verify(opportunityRepository).delete(opp);
+
+        // Linked order blocks delete
+        opp.setLinkedOrderId(900L);
+        assertThrows(IllegalStateException.class,
+                () -> opportunityService.deleteOpportunity(500L, "admin@bentork.com"));
     }
 }

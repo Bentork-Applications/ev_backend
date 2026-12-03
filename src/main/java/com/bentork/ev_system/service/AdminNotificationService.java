@@ -6,8 +6,10 @@ import com.bentork.ev_system.model.Admin;
 import com.bentork.ev_system.model.AdminNotification;
 import com.bentork.ev_system.repository.AdminNotificationRepository;
 import com.bentork.ev_system.repository.AdminRepository;
+import jakarta.persistence.EntityNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -53,7 +55,8 @@ public class AdminNotificationService implements IAdminNotificationService {
         }
     }
 
-    // 📥 Get notifications by adminId
+    // 📥 Get notifications by adminId (internal/legacy)
+    @Override
     public List<AdminNotificationDTO> getNotificationsByAdminId(Long adminId) {
         return notificationRepository.findByAdminId(adminId)
                 .stream()
@@ -61,13 +64,69 @@ public class AdminNotificationService implements IAdminNotificationService {
                 .collect(Collectors.toList());
     }
 
-    // ✅ Mark notification as read
+    @Override
+    public List<AdminNotificationDTO> getNotificationsForAdmin(Long targetAdminId, String currentAdminEmail) {
+        Admin currentAdmin = requireAuthenticatedAdmin(currentAdminEmail);
+        if (!currentAdmin.getId().equals(targetAdminId)) {
+            throw new AccessDeniedException("You cannot access another admin's notifications");
+        }
+        return getNotificationsByAdminId(currentAdmin.getId());
+    }
+
+    @Override
+    public List<AdminNotificationDTO> getMyNotifications(String currentAdminEmail) {
+        Admin currentAdmin = requireAuthenticatedAdmin(currentAdminEmail);
+        return getNotificationsByAdminId(currentAdmin.getId());
+    }
+
+    // ✅ Mark notification as read (internal/legacy)
+    @Override
     public void markAsRead(Long notificationId) {
         AdminNotification notification = notificationRepository.findById(notificationId).orElse(null);
         if (notification != null) {
             notification.setRead(true);
             notificationRepository.save(notification);
         }
+    }
+
+    @Override
+    public void markAsReadForAdmin(Long notificationId, String currentAdminEmail) {
+        Admin currentAdmin = requireAuthenticatedAdmin(currentAdminEmail);
+        AdminNotification notification = notificationRepository.findById(notificationId)
+                .orElseThrow(() -> new EntityNotFoundException("Notification not found with ID: " + notificationId));
+
+        if (notification.getAdmin() == null || !notification.getAdmin().getId().equals(currentAdmin.getId())) {
+            throw new AccessDeniedException("You cannot mark another admin's notification as read");
+        }
+
+        notification.setRead(true);
+        notificationRepository.save(notification);
+    }
+
+    @Override
+    public void registerFcmTokenForAdmin(Long targetAdminId, String fcmToken, String currentAdminEmail) {
+        if (fcmToken == null || fcmToken.trim().isEmpty()) {
+            throw new IllegalArgumentException("Token cannot be empty");
+        }
+        Admin currentAdmin = requireAuthenticatedAdmin(currentAdminEmail);
+        if (!currentAdmin.getId().equals(targetAdminId)) {
+            throw new AccessDeniedException("You cannot register an FCM token for another admin");
+        }
+        currentAdmin.setFcmToken(fcmToken.trim());
+        adminRepository.save(currentAdmin);
+    }
+
+    private Admin requireAuthenticatedAdmin(String currentAdminEmail) {
+        if (currentAdminEmail == null || currentAdminEmail.trim().isEmpty()) {
+            throw new AccessDeniedException("Authentication required");
+        }
+        Admin admin = adminRepository.findByEmail(currentAdminEmail)
+                .or(() -> adminRepository.findByMobile(currentAdminEmail))
+                .orElseThrow(() -> new AccessDeniedException("Authenticated admin account not found"));
+        if (admin.getActive() != null && !admin.getActive()) {
+            throw new AccessDeniedException("Admin account is deactivated");
+        }
+        return admin;
     }
 
     public void createSystemNotification(String message, String type) {

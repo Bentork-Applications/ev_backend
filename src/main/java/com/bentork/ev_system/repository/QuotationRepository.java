@@ -7,6 +7,9 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import com.bentork.ev_system.model.Quotation;
@@ -32,5 +35,9 @@ public interface QuotationRepository extends JpaRepository<Quotation, Long> {
     Page<Quotation> findAllByOrderByCreatedAtDesc(Pageable pageable);
 
     Page<Quotation> findByStatusOrderByCreatedAtDesc(String status, Pageable pageable);
+
+    @Modifying
+    @Query("UPDATE Quotation q SET q.opportunity = null WHERE q.opportunity.id = :opportunityId")
+    void nullifyOpportunity(@Param("opportunityId") Long opportunityId);
 }
 

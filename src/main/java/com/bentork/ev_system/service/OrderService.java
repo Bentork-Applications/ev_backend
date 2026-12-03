@@ -28,13 +28,17 @@ import com.bentork.ev_system.enums.ProductionStatus;
 import com.bentork.ev_system.model.BatteryData;
 import com.bentork.ev_system.model.Order;
 import com.bentork.ev_system.model.OrderItem;
+import com.bentork.ev_system.model.OrderPayment;
 import com.bentork.ev_system.model.OrderTracking;
 import com.bentork.ev_system.model.User;
 import com.bentork.ev_system.repository.BatteryDataRepository;
 import com.bentork.ev_system.repository.OrderItemRepository;
+import com.bentork.ev_system.repository.OrderPaymentRepository;
 import com.bentork.ev_system.repository.OrderRepository;
 import com.bentork.ev_system.repository.UserRepository;
 import com.bentork.ev_system.service.interfaces.IUserNotificationService;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -46,6 +50,7 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
+    private final OrderPaymentRepository orderPaymentRepository;
     private final BatteryDataRepository batteryDataRepository;
     private final UserRepository userRepository;
     private final IUserNotificationService userNotificationService;
@@ -80,7 +85,7 @@ public class OrderService {
         order.setAssignedUserId(assignedUser.getId());
         order.setCustomerName(dto.getCustomerName());
         order.setPiNumber(dto.getPiNumber());
-        order.setMobileNumber(dto.getMobileNumber());
+        order.setMobileNumber(normalizeOrderMobile(dto.getMobileNumber()));
         order.setExpectedDeliveryDate(deliveryDate);
         order.setTotalInvoiceAmount(dto.getTotalInvoiceAmount());
         order.setReceivedAmount(receivedAmount);
@@ -127,21 +132,21 @@ public class OrderService {
      */
     public OrderResponse getSalesAdminOrderDetail(Long orderId, String salesAdminEmail) {
         Order order = findOrderById(orderId);
-        if (!order.getCreatedByAdminEmail().equals(salesAdminEmail)) {
+        if (!hasSuperAdminAuthority() && !order.getCreatedByAdminEmail().equals(salesAdminEmail)) {
             throw new IllegalArgumentException("You do not have access to this order");
         }
         return mapToResponse(order);
     }
 
     /**
-     * Update sales-stage fields on an order (Sales Admin only, must be the creator).
+     * Update sales-stage fields on an order (Sales Admin only, must be the creator, or Super Admin).
      */
     @Transactional
     public OrderResponse updateSalesOrder(Long orderId, CreateOrderDTO dto, String salesAdminEmail) {
         Order order = findOrderById(orderId);
 
         // Verify permissions and status
-        if (!order.getCreatedByAdminEmail().equals(salesAdminEmail)) {
+        if (!hasSuperAdminAuthority() && !order.getCreatedByAdminEmail().equals(salesAdminEmail)) {
             throw new IllegalArgumentException("You can only edit orders you created");
         }
         if (!OrderStatus.SALES_REGISTERED.getValue().equals(order.getOrderStatus())) {
@@ -169,7 +174,7 @@ public class OrderService {
         order.setAssignedUserId(assignedUser.getId());
         order.setCustomerName(dto.getCustomerName());
         order.setPiNumber(dto.getPiNumber());
-        order.setMobileNumber(dto.getMobileNumber());
+        order.setMobileNumber(normalizeOrderMobile(dto.getMobileNumber()));
         order.setExpectedDeliveryDate(deliveryDate);
         order.setTotalInvoiceAmount(dto.getTotalInvoiceAmount());
         order.setReceivedAmount(receivedAmount);
@@ -513,7 +518,7 @@ public class OrderService {
         Order order = findOrderById(orderId);
 
         // Verify permissions
-        if (!order.getCreatedByAdminEmail().equals(salesAdminEmail)) {
+        if (!hasSuperAdminAuthority() && !order.getCreatedByAdminEmail().equals(salesAdminEmail)) {
             throw new IllegalArgumentException("You can only record payments on orders you created");
         }
 
@@ -531,6 +536,19 @@ public class OrderService {
         updatePaymentStatusAndTriggerProduction(order);
 
         Order saved = orderRepository.save(order);
+
+        OrderPayment payment = new OrderPayment();
+        payment.setOrder(saved);
+        payment.setAmount(dto.getAmount());
+        payment.setPaymentMethod(dto.getPaymentMethod() != null && !dto.getPaymentMethod().trim().isEmpty()
+                ? dto.getPaymentMethod().trim() : null);
+        payment.setReferenceNumber(dto.getReferenceNumber() != null && !dto.getReferenceNumber().trim().isEmpty()
+                ? dto.getReferenceNumber().trim() : null);
+        payment.setNotes(dto.getNotes() != null && !dto.getNotes().trim().isEmpty()
+                ? dto.getNotes().trim() : null);
+        payment.setRecordedByAdminEmail(salesAdminEmail);
+        payment.setRecordedAt(LocalDateTime.now());
+        orderPaymentRepository.save(payment);
         log.info("Order {} payment of {} recorded by Sales Admin {}. New received: {}, pending: {}",
                 saved.getOrderNumber(), dto.getAmount(), salesAdminEmail,
                 saved.getReceivedAmount(), saved.getPendingAmount());
@@ -621,6 +639,23 @@ public class OrderService {
     private Order findOrderById(Long orderId) {
         return orderRepository.findById(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found with ID: " + orderId));
+    }
+
+    private String normalizeOrderMobile(String rawMobile) {
+        if (rawMobile == null) {
+            return null;
+        }
+        String digits = rawMobile.replaceAll("[^0-9]", "");
+        if (digits.length() == 12 && digits.startsWith("91")) {
+            return digits.substring(2);
+        }
+        return rawMobile.trim();
+    }
+
+    private boolean hasSuperAdminAuthority() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ADMIN".equals(a.getAuthority()));
     }
 
     private String generateOrderNumber() {
