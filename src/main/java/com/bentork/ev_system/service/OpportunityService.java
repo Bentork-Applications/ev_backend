@@ -437,12 +437,14 @@ public class OpportunityService {
         return mapToResponse(saved);
     }
 
+    @Transactional(readOnly = true)
     public List<OpportunityResponse> getPendingLostRequests() {
         return opportunityRepository.findByLostApprovalStatusOrderByLostRequestedAtDesc("PENDING").stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }
 
+    @Transactional(readOnly = true)
     public List<OpportunityResponse> getLostRequestsByApprovalStatus(String approvalStatus) {
         String normalized = approvalStatus != null ? approvalStatus.trim().toUpperCase() : "PENDING";
         return opportunityRepository.findByLostApprovalStatusOrderByLostRequestedAtDesc(normalized).stream()
@@ -483,6 +485,7 @@ public class OpportunityService {
 
     // ==================== KANBAN & QUERIES ====================
 
+    @Transactional(readOnly = true)
     public List<OpportunityResponse> getKanbanData() {
         List<String> activeStages = Arrays.asList(
                 OpportunityStage.QUALIFIED.getValue(),
@@ -493,15 +496,18 @@ public class OpportunityService {
                 .map(this::mapToResponse).collect(Collectors.toList());
     }
 
+    @Transactional(readOnly = true)
     public List<OpportunityResponse> getAllOpportunities() {
         return opportunityRepository.findAllByOrderByCreatedAtDesc().stream()
                 .map(this::mapToResponse).collect(Collectors.toList());
     }
 
+    @Transactional(readOnly = true)
     public OpportunityResponse getOpportunityById(Long id) {
         return mapToResponse(findById(id));
     }
 
+    @Transactional(readOnly = true)
     public List<OpportunityResponse> getOpportunitiesByCompany(Long companyId) {
         return opportunityRepository.findByCompanyIdOrderByCreatedAtDesc(companyId).stream()
                 .map(this::mapToResponse).collect(Collectors.toList());

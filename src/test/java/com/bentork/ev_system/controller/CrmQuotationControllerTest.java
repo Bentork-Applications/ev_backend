@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
@@ -133,5 +134,69 @@ class CrmQuotationControllerTest {
                 .when(quotationService).deleteQuotation(eq(6L), anyString());
         mockMvc.perform(delete("/api/crm/quotations/6"))
                 .andExpect(status().isConflict());
+    }
+
+    @Test
+    @DisplayName("GET /api/crm/quotations supports status and search filtering in flat mode")
+    void testFilterQuotations_FlatAndSearchAlias() throws Exception {
+        QuotationResponse q1 = new QuotationResponse();
+        q1.setId(7L);
+        q1.setQuoteNumber("QT-2026-0007");
+        q1.setStatus("sent");
+        q1.setCompanyName("Mahindra Logistics");
+
+        when(quotationService.searchQuotations(
+                eq("sent"), eq("Mahindra"), isNull(), isNull(), eq("createdAt"), eq("desc")))
+                .thenReturn(List.of(q1));
+
+        mockMvc.perform(get("/api/crm/quotations")
+                        .param("status", "sent")
+                        .param("search", "Mahindra"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(7L))
+                .andExpect(jsonPath("$[0].status").value("sent"));
+
+        when(quotationService.searchQuotations(
+                isNull(), eq("QT-2026"), isNull(), isNull(), eq("createdAt"), eq("desc")))
+                .thenReturn(List.of(q1));
+
+        mockMvc.perform(get("/api/crm/quotations/search").param("query", "QT-2026"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].quoteNumber").value("QT-2026-0007"));
+
+        when(quotationService.getAllQuotations()).thenReturn(List.of(q1));
+        mockMvc.perform(get("/api/crm/quotations/all")
+                        .param("status", "all")
+                        .param("search", "  "))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(7L));
+    }
+
+    @Test
+    @DisplayName("GET /api/crm/quotations/all?paged=true supports status, q alias, and sorting")
+    void testFilterQuotations_Paged() throws Exception {
+        QuotationResponse q2 = new QuotationResponse();
+        q2.setId(8L);
+        q2.setQuoteNumber("QT-2026-0008");
+        q2.setStatus("draft");
+
+        PagedResponse<QuotationResponse> pagedResponse = PagedResponse.of(List.of(q2), 1, 10, 1, 1, true);
+        when(quotationService.searchQuotationsPaged(
+                eq("draft"), eq("60kW"), eq(4L), eq(9L), eq(1), eq(10), eq("finalAmount"), eq("asc")))
+                .thenReturn(pagedResponse);
+
+        mockMvc.perform(get("/api/crm/quotations/all")
+                        .param("status", "draft")
+                        .param("q", "60kW")
+                        .param("companyId", "4")
+                        .param("opportunityId", "9")
+                        .param("sortBy", "finalAmount")
+                        .param("sortDir", "asc")
+                        .param("page", "1")
+                        .param("size", "10")
+                        .param("paged", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(8L))
+                .andExpect(jsonPath("$.totalElements").value(1));
     }
 }

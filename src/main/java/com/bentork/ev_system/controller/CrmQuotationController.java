@@ -45,19 +45,59 @@ public class CrmQuotationController {
     }
 
     /**
-     * Get all quotations across opportunities and companies.
-     * Supports both paginated and flat list modes.
+     * Get quotations across opportunities and companies with optional status, search,
+     * company/opportunity scoping, sorting, and pagination.
      */
-    @GetMapping({"", "/all", "/list"})
+    @GetMapping({"", "/all", "/list", "/search", "/filter"})
     @PreAuthorize("hasAnyAuthority('SALES_ADMIN', 'ADMIN')")
     public ResponseEntity<?> getAllQuotations(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String query,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) Long companyId,
+            @RequestParam(required = false) Long opportunityId,
+            @RequestParam(defaultValue = "createdAt") String sortBy,
+            @RequestParam(defaultValue = "desc") String sortDir,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) Boolean paged) {
+        String effectiveStatus = (status != null && !status.trim().isEmpty() && !"all".equalsIgnoreCase(status.trim()))
+                ? status.trim()
+                : null;
+        String effectiveSearch = firstNonBlank(search, query, q);
+        boolean hasFilters = effectiveStatus != null
+                || effectiveSearch != null
+                || companyId != null
+                || opportunityId != null;
+        boolean hasCustomSort = (sortBy != null && !"createdAt".equalsIgnoreCase(sortBy.trim()))
+                || (sortDir != null && !"desc".equalsIgnoreCase(sortDir.trim()));
+
         if (Boolean.TRUE.equals(paged)) {
+            if (hasFilters || hasCustomSort) {
+                return ResponseEntity.ok(quotationService.searchQuotationsPaged(
+                        effectiveStatus, effectiveSearch, companyId, opportunityId, page, size, sortBy, sortDir));
+            }
             return ResponseEntity.ok(quotationService.getAllQuotationsPaged(page, size));
         }
+
+        if (hasFilters || hasCustomSort) {
+            return ResponseEntity.ok(quotationService.searchQuotations(
+                    effectiveStatus, effectiveSearch, companyId, opportunityId, sortBy, sortDir));
+        }
         return ResponseEntity.ok(quotationService.getAllQuotations());
+    }
+
+    private String firstNonBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String value : values) {
+            if (value != null && !value.trim().isEmpty()) {
+                return value.trim();
+            }
+        }
+        return null;
     }
 
     @GetMapping("/{id:[0-9]+}")

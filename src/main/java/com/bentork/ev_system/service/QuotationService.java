@@ -4,14 +4,24 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import jakarta.persistence.criteria.Join;
+import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 
 import com.bentork.ev_system.dto.request.CreateQuotationDTO;
 import com.bentork.ev_system.dto.request.UpdateQuotationDTO;
@@ -44,6 +54,9 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 @Slf4j
 public class QuotationService {
+
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "createdAt", "updatedAt", "validUntil", "finalAmount", "totalAmount", "quoteNumber", "status");
 
     private final QuotationRepository quotationRepository;
     private final OpportunityRepository opportunityRepository;
@@ -258,6 +271,7 @@ public class QuotationService {
         return mapToResponse(quotationRepository.save(quotation));
     }
 
+    @Transactional(readOnly = true)
     public QuotationResponse getQuotationById(Long id) {
         return mapToResponse(findById(id));
     }
@@ -265,25 +279,150 @@ public class QuotationService {
     /**
      * Get ALL quotations across all opportunities and companies.
      */
+    @Transactional(readOnly = true)
     public List<QuotationResponse> getAllQuotations() {
         return quotationRepository.findAllByOrderByCreatedAtDesc().stream()
                 .map(this::mapToResponse).collect(Collectors.toList());
     }
 
+    @Transactional(readOnly = true)
     public PagedResponse<QuotationResponse> getAllQuotationsPaged(int page, int size) {
-        Pageable pageable = PageRequest.of(page, size);
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        Pageable pageable = PageRequest.of(safePage, safeSize);
         Page<Quotation> quotePage = quotationRepository.findAllByOrderByCreatedAtDesc(pageable);
         List<QuotationResponse> content = quotePage.getContent().stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
-        return PagedResponse.of(content, page, size, quotePage.getTotalElements(), quotePage.getTotalPages(), quotePage.isLast());
+        return PagedResponse.of(content, safePage, safeSize, quotePage.getTotalElements(), quotePage.getTotalPages(), quotePage.isLast());
     }
 
+    /**
+     * Filter quotations by status, search query, company, and opportunity (flat list).
+     */
+    @Transactional(readOnly = true)
+    public List<QuotationResponse> searchQuotations(
+            String status,
+            String search,
+            Long companyId,
+            Long opportunityId,
+            String sortBy,
+            String sortDir) {
+        Specification<Quotation> spec = buildFilterSpecification(status, search, companyId, opportunityId);
+        Sort sort = resolveSort(sortBy, sortDir);
+        return quotationRepository.findAll(spec, sort).stream()
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Filter quotations by status, search query, company, and opportunity (paginated).
+     */
+    @Transactional(readOnly = true)
+    public PagedResponse<QuotationResponse> searchQuotationsPaged(
+            String status,
+            String search,
+            Long companyId,
+            Long opportunityId,
+            int page,
+            int size,
+            String sortBy,
+            String sortDir) {
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        Specification<Quotation> spec = buildFilterSpecification(status, search, companyId, opportunityId);
+        Sort sort = resolveSort(sortBy, sortDir);
+        Pageable pageable = PageRequest.of(safePage, safeSize, sort);
+
+        Page<Quotation> quotePage = quotationRepository.findAll(spec, pageable);
+        List<QuotationResponse> content = quotePage.getContent().stream()
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+        return PagedResponse.of(content, safePage, safeSize, quotePage.getTotalElements(), quotePage.getTotalPages(), quotePage.isLast());
+    }
+
+    protected Specification<Quotation> buildFilterSpecification(
+            String status,
+            String search,
+            Long companyId,
+            Long opportunityId) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+
+            if (status != null && !status.trim().isEmpty()) {
+                List<String> normalizedStatuses = Arrays.stream(status.split(","))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty() && !"all".equalsIgnoreCase(s))
+                        .map(s -> {
+                            QuotationStatus parsed = QuotationStatus.fromString(s);
+                            return parsed != null ? parsed.getValue() : s.toLowerCase();
+                        })
+                        .distinct()
+                        .collect(Collectors.toList());
+
+                if (normalizedStatuses.size() == 1) {
+                    predicates.add(cb.equal(cb.lower(root.get("status")), normalizedStatuses.get(0)));
+                } else if (normalizedStatuses.size() > 1) {
+                    predicates.add(cb.lower(root.get("status")).in(normalizedStatuses));
+                }
+            }
+
+            if (companyId != null) {
+                predicates.add(cb.equal(root.get("company").get("id"), companyId));
+            }
+
+            if (opportunityId != null) {
+                predicates.add(cb.equal(root.get("opportunity").get("id"), opportunityId));
+            }
+
+            if (search != null && !search.trim().isEmpty()) {
+                String term = "%" + search.toLowerCase().trim() + "%";
+                Join<Quotation, SalesCompany> companyJoin = root.join("company", JoinType.LEFT);
+                Join<Quotation, Opportunity> opportunityJoin = root.join("opportunity", JoinType.LEFT);
+
+                List<Predicate> searchPredicates = new ArrayList<>();
+                searchPredicates.add(cb.like(cb.lower(root.get("quoteNumber")), term));
+                searchPredicates.add(cb.like(cb.lower(companyJoin.get("name")), term));
+                searchPredicates.add(cb.like(cb.lower(opportunityJoin.get("title")), term));
+                searchPredicates.add(cb.like(cb.lower(opportunityJoin.get("opportunityNumber")), term));
+                searchPredicates.add(cb.like(cb.lower(root.get("createdByAdminEmail")), term));
+                searchPredicates.add(cb.like(cb.lower(root.get("termsAndConditions")), term));
+
+                if (query != null) {
+                    Subquery<Long> itemSubquery = query.subquery(Long.class);
+                    Root<QuotationItem> itemRoot = itemSubquery.from(QuotationItem.class);
+                    itemSubquery.select(itemRoot.get("id"))
+                            .where(
+                                    cb.equal(itemRoot.get("quotation"), root),
+                                    cb.like(cb.lower(itemRoot.get("productDescription")), term)
+                            );
+                    searchPredicates.add(cb.exists(itemSubquery));
+                }
+
+                predicates.add(cb.or(searchPredicates.toArray(new Predicate[0])));
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+    }
+
+    private Sort resolveSort(String sortBy, String sortDir) {
+        String field = (sortBy != null && ALLOWED_SORT_FIELDS.contains(sortBy.trim()))
+                ? sortBy.trim()
+                : "createdAt";
+        Sort.Direction direction = "asc".equalsIgnoreCase(sortDir != null ? sortDir.trim() : null)
+                ? Sort.Direction.ASC
+                : Sort.Direction.DESC;
+        return Sort.by(direction, field).and(Sort.by(Sort.Direction.DESC, "id"));
+    }
+
+    @Transactional(readOnly = true)
     public List<QuotationResponse> getQuotationsForOpportunity(Long opportunityId) {
         return quotationRepository.findByOpportunityIdOrderByVersionDesc(opportunityId).stream()
                 .map(this::mapToResponse).collect(Collectors.toList());
     }
 
+    @Transactional(readOnly = true)
     public List<QuotationResponse> getQuotationsForCompany(Long companyId) {
         return quotationRepository.findByCompanyIdOrderByCreatedAtDesc(companyId).stream()
                 .map(this::mapToResponse).collect(Collectors.toList());
