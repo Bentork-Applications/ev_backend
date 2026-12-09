@@ -76,8 +76,9 @@ public class LeadService {
 
     @Transactional
     public LeadResponse createLead(CreateLeadDTO dto, String adminEmail) {
-        Admin owner = adminRepository.findByEmail(adminEmail)
+        Admin creator = adminRepository.findByEmail(adminEmail)
                 .orElseThrow(() -> new IllegalArgumentException("Admin not found"));
+        Admin owner = CrmStaffService.resolveAssignableOwner(adminRepository, dto.getOwnerAdminId(), creator);
 
         SalesCompany company = null;
         if (dto.getCompanyId() != null) {
@@ -289,9 +290,7 @@ public class LeadService {
             lead.setProductInterest(interest.isEmpty() ? null : interest);
         }
         if (dto.getOwnerAdminId() != null) {
-            Admin newOwner = adminRepository.findById(dto.getOwnerAdminId())
-                    .orElseThrow(() -> new IllegalArgumentException("Owner admin not found with ID: " + dto.getOwnerAdminId()));
-            lead.setOwnerAdmin(newOwner);
+            lead.setOwnerAdmin(CrmStaffService.resolveAssignableOwner(adminRepository, dto.getOwnerAdminId(), lead.getOwnerAdmin()));
         }
         if (dto.getNextFollowUpDate() != null) {
             lead.setNextFollowUpDate(parseFollowUpDate(dto.getNextFollowUpDate()));
@@ -371,8 +370,9 @@ public class LeadService {
      */
     @Transactional
     public LeadResponse combinedCallAndLead(CombinedCallLeadDTO dto, String adminEmail) {
-        Admin owner = adminRepository.findByEmail(adminEmail)
+        Admin creator = adminRepository.findByEmail(adminEmail)
                 .orElseThrow(() -> new IllegalArgumentException("Admin not found"));
+        Admin owner = CrmStaffService.resolveAssignableOwner(adminRepository, dto.getOwnerAdminId(), creator);
 
         // 1. Check for duplicate mobile number or email BEFORE creating any records
         duplicateMatchingService.checkDuplicateForNewLead(dto.getContactPhone(), dto.getContactEmail(), null);
@@ -442,7 +442,7 @@ public class LeadService {
         activity.setSubject("Initial call with " + dto.getContactName());
         activity.setNotes(dto.getCallNotes());
         activity.setDurationMinutes(dto.getCallDurationMinutes());
-        activity.setPerformedByAdmin(owner);
+        activity.setPerformedByAdmin(creator);
         activity.setActivityDate(LocalDateTime.now());
 
         if (dto.getFollowUpDate() != null && !dto.getFollowUpDate().isEmpty()) {
@@ -709,8 +709,10 @@ public class LeadService {
      */
     @Transactional
     public BulkOperationResponse bulkAssignOwner(List<Long> leadIds, Long targetOwnerAdminId) {
-        Admin targetOwner = adminRepository.findById(targetOwnerAdminId)
-                .orElseThrow(() -> new IllegalArgumentException("Target admin not found with ID: " + targetOwnerAdminId));
+        Admin targetOwner = CrmStaffService.resolveAssignableOwner(adminRepository, targetOwnerAdminId, null);
+        if (targetOwner == null) {
+            throw new IllegalArgumentException("Target owner admin ID is required");
+        }
 
         BulkOperationResponse response = new BulkOperationResponse();
         response.setTotalRequested(leadIds.size());

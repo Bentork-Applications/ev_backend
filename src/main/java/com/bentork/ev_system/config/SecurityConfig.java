@@ -227,6 +227,7 @@ public class SecurityConfig {
                                                 .requestMatchers("/api/crm/whatsapp-templates/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/crm/indiamart/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/crm/settings/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
+                                                .requestMatchers("/api/crm/staff", "/api/crm/staff/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
                                                 .requestMatchers("/crm/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
 
                                                 // Everything else requires login

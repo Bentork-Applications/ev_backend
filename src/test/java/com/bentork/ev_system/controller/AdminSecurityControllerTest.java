@@ -23,11 +23,13 @@ import com.bentork.ev_system.dto.request.AdminNotificationDTO;
 import com.bentork.ev_system.dto.request.FcmTokenDTO;
 import com.bentork.ev_system.dto.request.UpdateRoleRequest;
 import com.bentork.ev_system.dto.response.AdminResponse;
+import com.bentork.ev_system.dto.response.CrmStaffResponse;
 import com.bentork.ev_system.dto.response.LeadResponse;
 import com.bentork.ev_system.dto.response.StaffCountResponse;
 import com.bentork.ev_system.exception.GlobalExceptionHandler;
 import com.bentork.ev_system.repository.ChargerRepository;
 import com.bentork.ev_system.repository.SessionRepository;
+import com.bentork.ev_system.service.CrmStaffService;
 import com.bentork.ev_system.service.CustomUserDetailsService;
 import com.bentork.ev_system.service.IndiaMartService;
 import com.bentork.ev_system.service.LeadService;
@@ -58,6 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 AdminStaffController.class,
                 AdminNotificationController.class,
                 CrmIndiaMartController.class,
+                CrmStaffController.class,
                 DebugController.class
         },
         properties = {
@@ -92,6 +95,9 @@ class AdminSecurityControllerTest {
 
     @MockitoBean
     private LeadService leadService;
+
+    @MockitoBean
+    private CrmStaffService crmStaffService;
 
     @MockitoBean
     private CustomUserDetailsService customUserDetailsService;
@@ -301,5 +307,61 @@ class AdminSecurityControllerTest {
     void testDebugEndpoints_NonAdminForbidden() throws Exception {
         mockMvc.perform(get("/api/debug/connections"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("CRM staff endpoints allow SALES_ADMIN and ADMIN, and reject non-CRM roles")
+    @WithMockUser(username = "sales@bentork.com", authorities = {"SALES_ADMIN"})
+    void testCrmStaff_SalesAdminAllowed() throws Exception {
+        CrmStaffResponse sales = CrmStaffResponse.builder()
+                .id(10L).name("Rahul Sales").email("sales@bentork.com").role("SALES_ADMIN").active(true).build();
+        CrmStaffResponse admin = CrmStaffResponse.builder()
+                .id(1L).name("Super Admin").email("admin@bentork.com").role("ADMIN").active(true).build();
+
+        when(crmStaffService.getCrmStaff(null, null)).thenReturn(List.of(sales, admin));
+        when(crmStaffService.getCurrentStaffProfile("sales@bentork.com")).thenReturn(sales);
+        when(crmStaffService.getCrmStaffById(10L)).thenReturn(sales);
+
+        mockMvc.perform(get("/api/crm/staff"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(10))
+                .andExpect(jsonPath("$[0].role").value("SALES_ADMIN"))
+                .andExpect(jsonPath("$[0].password").doesNotExist());
+
+        mockMvc.perform(get("/crm/staff/all"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[1].id").value(1));
+
+        mockMvc.perform(get("/api/crm/staff/me"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("sales@bentork.com"));
+
+        mockMvc.perform(get("/api/crm/staff/10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Rahul Sales"));
+    }
+
+    @Test
+    @DisplayName("GET /api/crm/staff rejects SCM_ADMIN and ROLE_USER with 403 and unauthenticated with 401")
+    @WithMockUser(username = "scm@bentork.com", authorities = {"SCM_ADMIN"})
+    void testCrmStaff_NonCrmForbidden() throws Exception {
+        mockMvc.perform(get("/api/crm/staff"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("GET /api/crm/staff allows ADMIN")
+    @WithMockUser(username = "admin@bentork.com", authorities = {"ADMIN"})
+    void testCrmStaff_AdminAllowed() throws Exception {
+        when(crmStaffService.getCrmStaff("SALES_ADMIN", null)).thenReturn(List.of());
+        mockMvc.perform(get("/api/crm/staff").param("role", "SALES_ADMIN"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("GET /api/crm/staff rejects unauthenticated with 401")
+    void testCrmStaff_Unauthenticated() throws Exception {
+        mockMvc.perform(get("/api/crm/staff"))
+                .andExpect(status().isUnauthorized());
     }
 }

@@ -301,4 +301,33 @@ class OpportunityServiceTest {
         assertThrows(IllegalStateException.class,
                 () -> opportunityService.deleteOpportunity(500L, "admin@bentork.com"));
     }
+
+    @Test
+    @DisplayName("createOpportunity supports explicit ownerAdminId staff assignment")
+    void testCreateOpportunity_WithOwnerAdminId() {
+        Admin otherSales = new Admin();
+        otherSales.setId(20L);
+        otherSales.setName("Priya Sales");
+        otherSales.setRole("SALES_ADMIN");
+        otherSales.setActive(true);
+
+        when(adminRepository.findByEmail("admin@bentork.com")).thenReturn(Optional.of(superAdmin));
+        when(adminRepository.findById(20L)).thenReturn(Optional.of(otherSales));
+        when(companyRepository.findById(5L)).thenReturn(Optional.of(company));
+        when(opportunityRepository.save(any(Opportunity.class))).thenAnswer(inv -> {
+            Opportunity o = inv.getArgument(0);
+            o.setId(801L);
+            return o;
+        });
+
+        com.bentork.ev_system.dto.request.CreateOpportunityDTO dto = new com.bentork.ev_system.dto.request.CreateOpportunityDTO();
+        dto.setTitle("Assigned Deal");
+        dto.setCompanyId(5L);
+        dto.setValue(250000.0);
+        dto.setOwnerAdminId(20L);
+
+        OpportunityResponse resp = opportunityService.createOpportunity(dto, "admin@bentork.com");
+        assertEquals(20L, resp.getOwnerAdminId());
+        assertEquals("Priya Sales", resp.getOwnerAdminName());
+    }
 }

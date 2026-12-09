@@ -1,5 +1,8 @@
 package com.bentork.ev_system.dto.request;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import lombok.Getter;
 import lombok.Setter;
 
@@ -12,6 +15,7 @@ import lombok.Setter;
  */
 @Getter
 @Setter
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class CombinedCallLeadDTO {
 
     // Contact info
@@ -39,4 +43,7 @@ public class CombinedCallLeadDTO {
     private Integer callDurationMinutes;
     private String followUpDate; // yyyy-MM-dd
     private String followUpTime; // HH:mm or HH:mm:ss
+
+    @JsonAlias({"assignedTo", "ownerId", "targetOwnerAdminId"})
+    private Long ownerAdminId;
 }

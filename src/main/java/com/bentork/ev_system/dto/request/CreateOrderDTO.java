@@ -30,7 +30,7 @@ public class CreateOrderDTO {
     @Pattern(regexp = "^(?:\\+?91[\\s-]?)?[0-9]{10}$", message = "Mobile number must be 10 digits (optional +91/91 prefix)")
     private String mobileNumber;
 
-    @NotNull(message = "Expected delivery date is required")
+    @NotBlank(message = "Expected delivery date is required")
     private String expectedDeliveryDate; // ISO date format: yyyy-MM-dd
 
     @NotNull(message = "Total invoice amount is required")

@@ -54,8 +54,9 @@ public class OpportunityService {
 
     @Transactional
     public OpportunityResponse createOpportunity(CreateOpportunityDTO dto, String adminEmail) {
-        Admin owner = adminRepository.findByEmail(adminEmail)
+        Admin creator = adminRepository.findByEmail(adminEmail)
                 .orElseThrow(() -> new IllegalArgumentException("Admin not found"));
+        Admin owner = CrmStaffService.resolveAssignableOwner(adminRepository, dto.getOwnerAdminId(), creator);
 
         SalesCompany company = companyRepository.findById(dto.getCompanyId())
                 .orElseThrow(() -> new IllegalArgumentException("Company not found"));
@@ -159,9 +160,7 @@ public class OpportunityService {
             opp.setNotes(dto.getNotes());
         }
         if (dto.getOwnerAdminId() != null) {
-            Admin owner = adminRepository.findById(dto.getOwnerAdminId())
-                    .orElseThrow(() -> new IllegalArgumentException("Owner admin not found with ID: " + dto.getOwnerAdminId()));
-            opp.setOwnerAdmin(owner);
+            opp.setOwnerAdmin(CrmStaffService.resolveAssignableOwner(adminRepository, dto.getOwnerAdminId(), opp.getOwnerAdmin()));
         }
 
         Opportunity saved = opportunityRepository.save(opp);

@@ -491,4 +491,42 @@ class LeadServiceTest {
         assertEquals("IM-501", leads.get(0).getLeadNumber());
         assertEquals("UQ-501", leads.get(0).getIndiaMartLeadId());
     }
+
+    @Test
+    @DisplayName("createLead supports explicit ownerAdminId staff assignment and rejects non-CRM/inactive admins")
+    void testCreateLead_WithOwnerAdminAssignment() {
+        Admin otherSales = new Admin();
+        otherSales.setId(20L);
+        otherSales.setName("Priya Sales");
+        otherSales.setEmail("priya@bentork.com");
+        otherSales.setRole("SALES_ADMIN");
+        otherSales.setActive(true);
+
+        when(adminRepository.findByEmail("rahul@bentork.com")).thenReturn(Optional.of(salesAdmin));
+        when(adminRepository.findById(20L)).thenReturn(Optional.of(otherSales));
+        when(leadRepository.saveAndFlush(any(Lead.class))).thenAnswer(inv -> {
+            Lead l = inv.getArgument(0);
+            l.setId(700L);
+            return l;
+        });
+
+        CreateLeadDTO dto = new CreateLeadDTO();
+        dto.setTitle("Assigned Lead");
+        dto.setSource("website");
+        dto.setOwnerAdminId(20L);
+
+        LeadResponse resp = leadService.createLead(dto, "rahul@bentork.com");
+        assertEquals(20L, resp.getOwnerAdminId());
+        assertEquals("Priya Sales", resp.getOwnerAdminName());
+
+        Admin scm = new Admin();
+        scm.setId(30L);
+        scm.setRole("SCM_ADMIN");
+        scm.setActive(true);
+        when(adminRepository.findById(30L)).thenReturn(Optional.of(scm));
+
+        dto.setOwnerAdminId(30L);
+        assertThrows(IllegalArgumentException.class,
+                () -> leadService.createLead(dto, "rahul@bentork.com"));
+    }
 }

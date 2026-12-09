@@ -52,6 +52,7 @@ public class LeadImportBatchLead {
     @JoinColumn(name = "lead_id", nullable = false)
     private Lead lead;
 
+    @Column(name = "`row_number`")
     private Integer rowNumber;
 
     private String rawName;

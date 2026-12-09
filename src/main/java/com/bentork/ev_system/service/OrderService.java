@@ -62,44 +62,13 @@ public class OrderService {
      */
     @Transactional
     public OrderResponse createOrder(CreateOrderDTO dto, String salesAdminEmail) {
-        // Parse and validate expected delivery date
-        LocalDate deliveryDate;
-        try {
-            deliveryDate = LocalDate.parse(dto.getExpectedDeliveryDate());
-        } catch (DateTimeParseException e) {
-            throw new IllegalArgumentException("Invalid date format for expectedDeliveryDate. Use yyyy-MM-dd format.");
-        }
-
-        // Validate assigned user exists
-        User assignedUser = userRepository.findById(dto.getAssignedUserId())
-                .orElseThrow(() -> new IllegalArgumentException("Assigned user ID not found in database"));
-
-        // Validate payment amounts
-        double receivedAmount = (dto.getReceivedAmount() != null) ? dto.getReceivedAmount() : 0.0;
-        if (receivedAmount > dto.getTotalInvoiceAmount()) {
-            throw new IllegalArgumentException("Received amount cannot exceed total invoice amount");
-        }
-
         Order order = new Order();
         order.setOrderNumber(generateOrderNumber());
-        order.setAssignedUserId(assignedUser.getId());
-        order.setCustomerName(dto.getCustomerName());
-        order.setPiNumber(dto.getPiNumber());
-        order.setMobileNumber(normalizeOrderMobile(dto.getMobileNumber()));
-        order.setExpectedDeliveryDate(deliveryDate);
-        order.setTotalInvoiceAmount(dto.getTotalInvoiceAmount());
-        order.setReceivedAmount(receivedAmount);
-        order.setPendingAmount(dto.getTotalInvoiceAmount() - receivedAmount);
-        order.setPriority(dto.getPriority());
-        if (dto.getWarrantyStartDate() != null && !dto.getWarrantyStartDate().isEmpty()) {
-            order.setWarrantyStartDate(LocalDate.parse(dto.getWarrantyStartDate()));
-        }
-        if (dto.getWarrantyEndDate() != null && !dto.getWarrantyEndDate().isEmpty()) {
-            order.setWarrantyEndDate(LocalDate.parse(dto.getWarrantyEndDate()));
-        }
         order.setOrderStatus(OrderStatus.SALES_REGISTERED.getValue());
         order.setProductionStatus(ProductionStatus.CONFIRM.getValue());
         order.setCreatedByAdminEmail(salesAdminEmail);
+
+        User assignedUser = applySalesOrderDetails(order, dto);
 
         // Build order items from DTO
         populateOrderItems(order, dto.getOrderItems());
@@ -153,39 +122,7 @@ public class OrderService {
             throw new IllegalArgumentException("Cannot update order that has moved past sales stage");
         }
 
-        // Validate assigned user exists
-        User assignedUser = userRepository.findById(dto.getAssignedUserId())
-                .orElseThrow(() -> new IllegalArgumentException("Assigned user ID not found in database"));
-
-        // Parse and validate expected delivery date
-        LocalDate deliveryDate;
-        try {
-            deliveryDate = LocalDate.parse(dto.getExpectedDeliveryDate());
-        } catch (DateTimeParseException e) {
-            throw new IllegalArgumentException("Invalid date format for expectedDeliveryDate. Use yyyy-MM-dd format.");
-        }
-
-        // Validate payment amounts
-        double receivedAmount = (dto.getReceivedAmount() != null) ? dto.getReceivedAmount() : 0.0;
-        if (receivedAmount > dto.getTotalInvoiceAmount()) {
-            throw new IllegalArgumentException("Received amount cannot exceed total invoice amount");
-        }
-
-        order.setAssignedUserId(assignedUser.getId());
-        order.setCustomerName(dto.getCustomerName());
-        order.setPiNumber(dto.getPiNumber());
-        order.setMobileNumber(normalizeOrderMobile(dto.getMobileNumber()));
-        order.setExpectedDeliveryDate(deliveryDate);
-        order.setTotalInvoiceAmount(dto.getTotalInvoiceAmount());
-        order.setReceivedAmount(receivedAmount);
-        order.setPendingAmount(dto.getTotalInvoiceAmount() - receivedAmount);
-        order.setPriority(dto.getPriority());
-        if (dto.getWarrantyStartDate() != null && !dto.getWarrantyStartDate().isEmpty()) {
-            order.setWarrantyStartDate(LocalDate.parse(dto.getWarrantyStartDate()));
-        }
-        if (dto.getWarrantyEndDate() != null && !dto.getWarrantyEndDate().isEmpty()) {
-            order.setWarrantyEndDate(LocalDate.parse(dto.getWarrantyEndDate()));
-        }
+        applySalesOrderDetails(order, dto);
 
         // Replace order items
         order.getOrderItems().clear();
@@ -685,24 +622,109 @@ public class OrderService {
         }
     }
 
+    private User applySalesOrderDetails(Order order, CreateOrderDTO dto) {
+        if (dto == null) {
+            throw new IllegalArgumentException("Order payload is required");
+        }
+        if (dto.getAssignedUserId() == null) {
+            throw new IllegalArgumentException("Assigned User ID is required");
+        }
+        if (dto.getCustomerName() == null || dto.getCustomerName().trim().isEmpty()) {
+            throw new IllegalArgumentException("Customer name is required");
+        }
+        if (dto.getPiNumber() == null || dto.getPiNumber().trim().isEmpty()) {
+            throw new IllegalArgumentException("P.I. Number is required");
+        }
+        if (dto.getOrderItems() == null || dto.getOrderItems().isEmpty()) {
+            throw new IllegalArgumentException("At least one product item is required");
+        }
+        if (dto.getTotalInvoiceAmount() == null || dto.getTotalInvoiceAmount() <= 0) {
+            throw new IllegalArgumentException("Total invoice amount must be greater than zero");
+        }
+
+        LocalDate deliveryDate = parseIsoDate(dto.getExpectedDeliveryDate(), "expectedDeliveryDate", true);
+
+        User assignedUser = userRepository.findById(dto.getAssignedUserId())
+                .orElseThrow(() -> new IllegalArgumentException("Assigned user ID not found in database"));
+        if (Boolean.FALSE.equals(assignedUser.getActive())) {
+            throw new IllegalArgumentException("Assigned user account is deactivated");
+        }
+
+        double receivedAmount = (dto.getReceivedAmount() != null) ? dto.getReceivedAmount() : 0.0;
+        if (receivedAmount < 0) {
+            throw new IllegalArgumentException("Received amount cannot be negative");
+        }
+        if (receivedAmount > dto.getTotalInvoiceAmount()) {
+            throw new IllegalArgumentException("Received amount cannot exceed total invoice amount");
+        }
+
+        LocalDate warrantyStart = parseIsoDate(dto.getWarrantyStartDate(), "warrantyStartDate", false);
+        LocalDate warrantyEnd = parseIsoDate(dto.getWarrantyEndDate(), "warrantyEndDate", false);
+        validateWarrantyRange(warrantyStart, warrantyEnd, "order");
+
+        order.setAssignedUserId(assignedUser.getId());
+        order.setCustomerName(dto.getCustomerName().trim());
+        order.setPiNumber(dto.getPiNumber().trim());
+        order.setMobileNumber(normalizeOrderMobile(dto.getMobileNumber()));
+        order.setExpectedDeliveryDate(deliveryDate);
+        order.setTotalInvoiceAmount(dto.getTotalInvoiceAmount());
+        order.setReceivedAmount(receivedAmount);
+        order.setPendingAmount(dto.getTotalInvoiceAmount() - receivedAmount);
+        order.setPriority(dto.getPriority() != null ? dto.getPriority().trim() : "medium");
+        order.setWarrantyStartDate(warrantyStart);
+        order.setWarrantyEndDate(warrantyEnd);
+
+        return assignedUser;
+    }
+
+    private LocalDate parseIsoDate(String rawDate, String fieldName, boolean required) {
+        if (rawDate == null || rawDate.trim().isEmpty()) {
+            if (required) {
+                throw new IllegalArgumentException(fieldName + " is required. Use yyyy-MM-dd format.");
+            }
+            return null;
+        }
+        try {
+            return LocalDate.parse(rawDate.trim());
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException("Invalid date format for " + fieldName + ". Use yyyy-MM-dd format.");
+        }
+    }
+
+    private void validateWarrantyRange(LocalDate startDate, LocalDate endDate, String scope) {
+        if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
+            throw new IllegalArgumentException(
+                    "warrantyEndDate cannot be before warrantyStartDate for " + scope);
+        }
+    }
+
     /**
      * Populates OrderItem entities from DTOs and sets legacy fields for backward compat.
      */
     private void populateOrderItems(Order order, List<OrderItemDTO> itemDTOs) {
+        if (itemDTOs == null || itemDTOs.isEmpty()) {
+            throw new IllegalArgumentException("At least one product item is required");
+        }
         int totalQuantity = 0;
         for (OrderItemDTO itemDTO : itemDTOs) {
-            OrderItem item = new OrderItem(order, itemDTO.getProductDetails(), itemDTO.getQuantity());
-            if (itemDTO.getWarrantyStartDate() != null && !itemDTO.getWarrantyStartDate().isEmpty()) {
-                item.setWarrantyStartDate(LocalDate.parse(itemDTO.getWarrantyStartDate()));
+            if (itemDTO.getProductDetails() == null || itemDTO.getProductDetails().trim().isEmpty()) {
+                throw new IllegalArgumentException("Product details are required");
             }
-            if (itemDTO.getWarrantyEndDate() != null && !itemDTO.getWarrantyEndDate().isEmpty()) {
-                item.setWarrantyEndDate(LocalDate.parse(itemDTO.getWarrantyEndDate()));
+            if (itemDTO.getQuantity() == null || itemDTO.getQuantity() < 1) {
+                throw new IllegalArgumentException("Quantity must be at least 1");
             }
+            String productDetails = itemDTO.getProductDetails().trim();
+            OrderItem item = new OrderItem(order, productDetails, itemDTO.getQuantity());
+            LocalDate itemStart = parseIsoDate(itemDTO.getWarrantyStartDate(), "orderItems.warrantyStartDate", false);
+            LocalDate itemEnd = parseIsoDate(itemDTO.getWarrantyEndDate(), "orderItems.warrantyEndDate", false);
+            validateWarrantyRange(itemStart, itemEnd, "order item '" + productDetails + "'");
+            item.setWarrantyStartDate(itemStart);
+            item.setWarrantyEndDate(itemEnd);
             order.getOrderItems().add(item);
             totalQuantity += itemDTO.getQuantity();
         }
         // Populate legacy fields from the items
-        order.setProductDetails(itemDTOs.get(0).getProductDetails());
+        order.setProductDetails(itemDTOs.get(0).getProductDetails().trim());
         order.setQuantity(totalQuantity);
     }
 
