@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.bentork.ev_system.dto.request.CreateOrderDTO;
@@ -163,32 +164,39 @@ public class OrderController {
     // ==================== SCM ADMIN ENDPOINTS ====================
 
     /**
-     * List orders where production is completed (ready for SCM).
+     * List orders where production is completed (ready for SCM, SCM complete, dispatched, or delivered).
      */
     @GetMapping("/scm/orders")
     @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'ADMIN')")
-    public ResponseEntity<List<OrderResponse>> getScmOrders() {
-        log.info("SCM Admin fetching SCM-ready orders");
-        return ResponseEntity.ok(orderService.getScmOrders());
+    public ResponseEntity<?> getScmOrders(@RequestParam(required = false) String status) {
+        log.info("SCM Admin fetching SCM orders (status={})", status);
+        try {
+            return ResponseEntity.ok(orderService.getScmOrders(status));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
     }
 
     /**
      * View a specific order detail (SCM Admin).
      */
-    @GetMapping("/scm/{id}")
+    @GetMapping("/scm/{id:[0-9]+}")
     @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'ADMIN')")
     public ResponseEntity<?> getScmOrderDetail(@PathVariable Long id) {
         try {
             return ResponseEntity.ok(orderService.getScmOrderDetail(id));
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+            if (e.getMessage() != null && e.getMessage().startsWith("Order not found")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+            }
+            return ResponseEntity.badRequest().body(e.getMessage());
         }
     }
 
     /**
      * Fill SCM details (barcode, warranty, tracking) and mark order as SCM_COMPLETE.
      */
-    @PutMapping("/scm/{id}/complete")
+    @PutMapping("/scm/{id:[0-9]+}/complete")
     @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'ADMIN')")
     public ResponseEntity<?> updateScmDetails(@PathVariable Long id, @Valid @RequestBody UpdateScmDetailsDTO dto) {
         String adminEmail = getCurrentUserEmail();
@@ -203,7 +211,7 @@ public class OrderController {
     /**
      * Mark an SCM-complete order as dispatched.
      */
-    @PutMapping("/scm/{id}/dispatch")
+    @PutMapping("/scm/{id:[0-9]+}/dispatch")
     @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'ADMIN')")
     public ResponseEntity<?> markDispatched(@PathVariable Long id) {
         String adminEmail = getCurrentUserEmail();
@@ -218,7 +226,7 @@ public class OrderController {
     /**
      * Admin marks a dispatched order as delivered.
      */
-    @PutMapping("/scm/{id}/deliver")
+    @PutMapping("/scm/{id:[0-9]+}/deliver")
     @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'ADMIN')")
     public ResponseEntity<?> markDelivered(@PathVariable Long id,
                                            @RequestBody(required = false) MarkDeliveredDTO dto) {

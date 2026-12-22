@@ -8,8 +8,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.bentork.ev_system.dto.response.ProductResponse;
-import com.bentork.ev_system.model.Product;
 import com.bentork.ev_system.repository.ProductRepository;
+import com.bentork.ev_system.service.ProductService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -23,17 +23,11 @@ public class InventoryController {
     @GetMapping("/lookup")
     @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'SALES_ADMIN', 'ADMIN')")
     public ResponseEntity<ProductResponse> lookupProductByBarcode(@RequestParam String code) {
-        return productRepository.findByBarcode(code)
-                .map(product -> ResponseEntity.ok(mapToResponse(product)))
+        if (code == null || code.trim().isEmpty()) {
+            return ResponseEntity.badRequest().build();
+        }
+        return productRepository.findByBarcode(code.trim())
+                .map(product -> ResponseEntity.ok(ProductService.toResponse(product)))
                 .orElse(ResponseEntity.notFound().build());
-    }
-
-    private ProductResponse mapToResponse(Product product) {
-        ProductResponse response = new ProductResponse();
-        response.setId(product.getId());
-        response.setName(product.getName());
-        response.setCategory(product.getCategory());
-        response.setBrand(product.getBrand());
-        return response;
     }
 }

@@ -15,6 +15,8 @@ public class ProductDTO {
 
     private String brand;
 
+    private String barcode;
+
     // Product specifications
     private String voltage;
 
@@ -68,6 +70,14 @@ public class ProductDTO {
 
     public void setBrand(String brand) {
         this.brand = brand;
+    }
+
+    public String getBarcode() {
+        return barcode;
+    }
+
+    public void setBarcode(String barcode) {
+        this.barcode = barcode;
     }
 
     public String getVoltage() {

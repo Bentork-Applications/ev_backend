@@ -18,6 +18,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.bentork.ev_system.config.JwtUtil;
 import com.bentork.ev_system.dto.request.AdminNotificationDTO;
+import com.bentork.ev_system.dto.request.AdminSignupRequest;
 import com.bentork.ev_system.dto.request.UpdateRoleRequest;
 import com.bentork.ev_system.dto.response.AdminResponse;
 import com.bentork.ev_system.dto.response.StaffCountResponse;
@@ -201,5 +202,47 @@ class AdminAuthAndNotificationServiceTest {
         // Register FCM token for another admin fails
         assertThrows(AccessDeniedException.class,
                 () -> adminNotificationService.registerFcmTokenForAdmin(2L, "fcm-xyz", "admin1@bentork.com"));
+    }
+
+    @Test
+    @DisplayName("register persists mobile number and getAllAdmins(true) includes inactive admins")
+    void testRegisterPersistsMobileAndIncludeInactive() {
+        AdminSignupRequest req = new AdminSignupRequest();
+        req.setName("New SCM");
+        req.setEmail("newscm@bentork.com");
+        req.setMobile("9123456789");
+        req.setPassword("secret123");
+        req.setConfirmPassword("secret123");
+
+        when(adminRepository.existsByEmail("newscm@bentork.com")).thenReturn(false);
+        when(passwordEncoder.encode("secret123")).thenReturn("$2a$hash");
+        when(adminRepository.save(any(Admin.class))).thenAnswer(inv -> {
+            Admin saved = inv.getArgument(0);
+            assertEquals("9123456789", saved.getMobile());
+            return saved;
+        });
+
+        assertEquals("Admin registered successfully", adminAuthService.register(req));
+
+        Admin inactive = new Admin();
+        inactive.setId(3L);
+        inactive.setEmail("inactive@bentork.com");
+        inactive.setActive(false);
+        when(adminRepository.findAll()).thenReturn(List.of(admin1, inactive));
+
+        List<AdminResponse> all = adminAuthService.getAllAdmins(true);
+        assertEquals(2, all.size());
+    }
+
+    @Test
+    @DisplayName("notifyNewUserRegistration and createSystemNotification target only active admins")
+    void testSystemNotificationsSkipInactiveAdmins() {
+        when(adminRepository.findByActiveTrue()).thenReturn(List.of(admin1));
+
+        adminNotificationService.notifyNewUserRegistration("Ravi");
+        adminNotificationService.createSystemNotification("Maintenance", "INFO");
+
+        verify(adminRepository, never()).findAll();
+        verify(notificationRepository, times(2)).save(any(AdminNotification.class));
     }
 }

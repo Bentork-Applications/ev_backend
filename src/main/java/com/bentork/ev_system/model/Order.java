@@ -40,7 +40,7 @@ public class Order {
 
     // ==================== SALES STAGE FIELDS ====================
 
-    @Column(name = "assigned_user_id", nullable = false)
+    @Column(name = "assigned_user_id")
     private Long assignedUserId;
 
     @Column(nullable = false)
@@ -108,6 +108,7 @@ public class Order {
 
     private String invoiceNumber;
 
+    @Column(columnDefinition = "TEXT")
     private String barcode;
 
     private Integer serviceWarrantyMonths;

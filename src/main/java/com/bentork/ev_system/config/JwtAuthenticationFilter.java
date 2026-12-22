@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.List;
 
 @Component
 @RequiredArgsConstructor
@@ -52,17 +54,40 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         // Validate token and load user
         if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-            UserDetails userDetails = userDetailsService.loadUserByUsername(username);
-            if (jwtUtil.validateToken(token, userDetails)) {
-                UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
-                        userDetails, null, userDetails.getAuthorities());
-                authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+            try {
+                UserDetails userDetails = loadUserDetailsForToken(token, username);
+                if (jwtUtil.validateToken(token, userDetails)) {
+                    UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
+                            userDetails, null, userDetails.getAuthorities());
+                    authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
 
-                // Set user in SecurityContext
-                SecurityContextHolder.getContext().setAuthentication(authToken);
+                    // Set user in SecurityContext
+                    SecurityContextHolder.getContext().setAuthentication(authToken);
+                }
+            } catch (AuthenticationException ex) {
+                log.warn("Authentication failed during JWT validation: {}", ex.getMessage());
+                SecurityContextHolder.clearContext();
             }
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private UserDetails loadUserDetailsForToken(String token, String username) {
+        try {
+            Object rawAuthorities = jwtUtil.extractClaim(token, claims -> claims.get("authorities"));
+            if (rawAuthorities instanceof List<?> authorities && !authorities.isEmpty()) {
+                boolean isStandardUser = authorities.stream()
+                        .anyMatch(a -> "ROLE_USER".equals(String.valueOf(a)));
+                if (!isStandardUser) {
+                    return userDetailsService.loadAdminByUsername(username);
+                }
+            }
+        } catch (AuthenticationException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.debug("Falling back to default user lookup for token: {}", ex.getMessage());
+        }
+        return userDetailsService.loadUserByUsername(username);
     }
 }

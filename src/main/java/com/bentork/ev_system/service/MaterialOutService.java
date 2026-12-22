@@ -11,7 +11,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.bentork.ev_system.dto.request.MaterialOutRequestDTO;
 import com.bentork.ev_system.dto.response.MaterialOutResponseDTO;
-import com.bentork.ev_system.dto.response.ProductResponse;
 import com.bentork.ev_system.enums.StockTransactionType;
 import com.bentork.ev_system.model.MaterialOut;
 import com.bentork.ev_system.model.Product;
@@ -33,10 +32,15 @@ public class MaterialOutService {
 
     @Transactional
     public MaterialOutResponseDTO processMaterialOut(MaterialOutRequestDTO dto, String issuedByEmail) {
-        Product product = productRepository.findById(dto.getProductId())
+        if (dto.getQuantity() == null || dto.getQuantity() <= 0) {
+            throw new IllegalArgumentException("Quantity must be greater than zero");
+        }
+
+        // Acquire row-level lock on Product to prevent concurrent TOCTOU negative-stock races
+        Product product = productRepository.findByIdWithLock(dto.getProductId())
                 .orElseThrow(() -> new IllegalArgumentException("Product not found with id: " + dto.getProductId()));
-        
-        Integer availableStock = inventoryStockService.getAvailableStock(product.getId());
+
+        int availableStock = inventoryStockService.getAvailableStock(product.getId());
         if (dto.getQuantity() > availableStock) {
             throw new IllegalArgumentException("Insufficient stock. Available: " + availableStock + ", Requested: " + dto.getQuantity());
         }
@@ -77,12 +81,7 @@ public class MaterialOutService {
         dto.setId(materialOut.getId());
         dto.setIssueNumber(materialOut.getIssueNumber());
         
-        ProductResponse productResponse = new ProductResponse();
-        productResponse.setId(materialOut.getProduct().getId());
-        productResponse.setName(materialOut.getProduct().getName());
-        productResponse.setCategory(materialOut.getProduct().getCategory());
-        productResponse.setBrand(materialOut.getProduct().getBrand());
-        dto.setProduct(productResponse);
+        dto.setProduct(ProductService.toResponse(materialOut.getProduct()));
         
         dto.setQuantity(materialOut.getQuantity());
         dto.setPurpose(materialOut.getPurpose());

@@ -37,7 +37,12 @@ public class VendorService {
     }
 
     public List<VendorResponseDTO> getAllActiveVendors() {
-        return vendorRepository.findByActiveTrue().stream()
+        return getAllVendors(false);
+    }
+
+    public List<VendorResponseDTO> getAllVendors(boolean includeInactive) {
+        List<Vendor> vendors = includeInactive ? vendorRepository.findAll() : vendorRepository.findByActiveTrue();
+        return vendors.stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }
@@ -46,6 +51,41 @@ public class VendorService {
         Vendor vendor = vendorRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Vendor not found with id: " + id));
         return mapToResponse(vendor);
+    }
+
+    public VendorResponseDTO updateVendor(Long id, VendorRequestDTO dto) {
+        Vendor vendor = vendorRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Vendor not found with id: " + id));
+        vendor.setName(dto.getName());
+        vendor.setCompanyName(dto.getCompanyName());
+        vendor.setGstNumber(dto.getGstNumber());
+        vendor.setContactPerson(dto.getContactPerson());
+        vendor.setContactNumber(dto.getContactNumber());
+        vendor.setEmail(dto.getEmail());
+        vendor.setAddress(dto.getAddress());
+        vendor.setBankDetails(dto.getBankDetails());
+        vendor.setPaymentTerms(dto.getPaymentTerms());
+
+        Vendor saved = vendorRepository.save(vendor);
+        return mapToResponse(saved);
+    }
+
+    public VendorResponseDTO toggleVendorStatus(Long id) {
+        Vendor vendor = vendorRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Vendor not found with id: " + id));
+        vendor.setActive(!vendor.isActive());
+        Vendor saved = vendorRepository.save(vendor);
+        return mapToResponse(saved);
+    }
+
+    /**
+     * Soft-deletes a vendor by marking it inactive so historical Purchase Orders remain intact.
+     */
+    public void deleteVendor(Long id) {
+        Vendor vendor = vendorRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Vendor not found with id: " + id));
+        vendor.setActive(false);
+        vendorRepository.save(vendor);
     }
 
     public VendorResponseDTO mapToResponse(Vendor vendor) {

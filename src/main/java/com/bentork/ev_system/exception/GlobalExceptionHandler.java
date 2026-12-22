@@ -4,6 +4,7 @@ import java.io.EOFException;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.sql.SQLException;
+import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.logging.Logger;
@@ -16,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.validation.BindException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -114,6 +116,13 @@ public class GlobalExceptionHandler {
                 "Invalid username or password"), HttpStatus.UNAUTHORIZED);
     }
 
+    @ExceptionHandler(DisabledException.class)
+    public ResponseEntity<ErrorResponse> disabled(DisabledException ex) {
+        logLine(ex);
+        return new ResponseEntity<>(build(HttpStatus.FORBIDDEN,
+                ex.getMessage()), HttpStatus.FORBIDDEN);
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ErrorResponse> denied(AccessDeniedException ex) {
         logLine(ex);
@@ -157,15 +166,43 @@ public class GlobalExceptionHandler {
                 "Duplicate record already exists"), HttpStatus.CONFLICT);
     }
 
+    @ExceptionHandler(DateTimeParseException.class)
+    public ResponseEntity<ErrorResponse> dateParse(DateTimeParseException ex) {
+        logLine(ex);
+        return new ResponseEntity<>(build(HttpStatus.BAD_REQUEST,
+                "Invalid date format: " + ex.getParsedString()), HttpStatus.BAD_REQUEST);
+    }
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> integrity(DataIntegrityViolationException ex) {
         logLine(ex);
         if (isDuplicateConstraintViolation(ex)) {
             return new ResponseEntity<>(build(HttpStatus.CONFLICT,
-                    "Duplicate mobile number or email already exists"), HttpStatus.CONFLICT);
+                    resolveDuplicateMessage(ex)), HttpStatus.CONFLICT);
         }
         return new ResponseEntity<>(build(HttpStatus.INTERNAL_SERVER_ERROR,
                 "Database constraint violation"), HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    private String resolveDuplicateMessage(Throwable ex) {
+        Throwable curr = ex;
+        while (curr != null) {
+            String msg = curr.getMessage();
+            if (msg != null) {
+                String lower = msg.toLowerCase();
+                if (lower.contains("barcode") || lower.contains("idx_battery_barcode")) {
+                    return "Duplicate barcode already exists";
+                }
+                if (lower.contains("po_number") || lower.contains("receipt_number") || lower.contains("issue_number")) {
+                    return "Duplicate procurement or inventory reference number already exists";
+                }
+                if (lower.contains("uk_lead_") || lower.contains("uk_sales_contact_")) {
+                    return "Duplicate mobile number or email already exists";
+                }
+            }
+            curr = curr.getCause();
+        }
+        return "Duplicate record already exists";
     }
 
     public static boolean isDuplicateConstraintViolation(Throwable ex) {

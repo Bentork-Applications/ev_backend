@@ -46,6 +46,7 @@ public class OrderItem {
     private LocalDate warrantyEndDate;
 
     // Comma-separated barcodes assigned to this item during SCM stage
+    @Column(columnDefinition = "TEXT")
     private String barcodes;
 
     // ==================== CONSTRUCTORS ====================

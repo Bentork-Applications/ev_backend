@@ -91,6 +91,21 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
             log.warn("Could not modify assigned_user_id in orders: {}", e.getMessage());
         }
 
+        // Migration: Widen comma-separated barcode columns to TEXT for bulk orders
+        try {
+            jdbcTemplate.execute("ALTER TABLE orders MODIFY COLUMN barcode TEXT NULL");
+            log.info("Successfully widened orders.barcode to TEXT");
+        } catch (Exception e) {
+            log.warn("Could not widen orders.barcode to TEXT: {}", e.getMessage());
+        }
+
+        try {
+            jdbcTemplate.execute("ALTER TABLE order_items MODIFY COLUMN barcodes TEXT NULL");
+            log.info("Successfully widened order_items.barcodes to TEXT");
+        } catch (Exception e) {
+            log.warn("Could not widen order_items.barcodes to TEXT: {}", e.getMessage());
+        }
+
         // ==================== Purchase Orders Schema Fallback ====================
         // Ensure tables exist in case ddl-auto=update failed in the dev environment.
         try {

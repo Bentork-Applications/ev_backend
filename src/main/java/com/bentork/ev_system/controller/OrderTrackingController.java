@@ -30,10 +30,10 @@ public class OrderTrackingController {
 
     private final OrderTrackingService orderTrackingService;
 
-    // ==================== ADMIN ENDPOINTS ====================
+    // ==================== ADMIN / SCM ADMIN ENDPOINTS ====================
 
-    @PostMapping("/{orderId}/tracking")
-    @PreAuthorize("hasAuthority('ADMIN')")
+    @PostMapping("/{orderId:[0-9]+}/tracking")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'SCM_ADMIN')")
     public ResponseEntity<?> addTrackingUpdate(@PathVariable Long orderId, @Valid @RequestBody OrderTrackingRequestDTO dto) {
         String adminEmail = getCurrentUserEmail();
         try {
@@ -44,8 +44,8 @@ public class OrderTrackingController {
         }
     }
 
-    @PutMapping("/tracking/{trackingId}")
-    @PreAuthorize("hasAuthority('ADMIN')")
+    @PutMapping("/tracking/{trackingId:[0-9]+}")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'SCM_ADMIN')")
     public ResponseEntity<?> updateTrackingEvent(@PathVariable Long trackingId, @Valid @RequestBody OrderTrackingRequestDTO dto) {
         String adminEmail = getCurrentUserEmail();
         try {
@@ -56,8 +56,8 @@ public class OrderTrackingController {
         }
     }
 
-    @DeleteMapping("/tracking/{trackingId}")
-    @PreAuthorize("hasAuthority('ADMIN')")
+    @DeleteMapping("/tracking/{trackingId:[0-9]+}")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'SCM_ADMIN')")
     public ResponseEntity<?> deleteTrackingEvent(@PathVariable Long trackingId) {
         String adminEmail = getCurrentUserEmail();
         try {
@@ -68,7 +68,17 @@ public class OrderTrackingController {
         }
     }
 
-    @GetMapping("/admin/{orderId}/tracking")
+    @GetMapping("/scm/{orderId:[0-9]+}/tracking")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'SCM_ADMIN')")
+    public ResponseEntity<?> getTrackingForScm(@PathVariable Long orderId) {
+        try {
+            return ResponseEntity.ok(orderTrackingService.getTrackingForOrder(orderId));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+        }
+    }
+
+    @GetMapping("/admin/{orderId:[0-9]+}/tracking")
     @PreAuthorize("hasAuthority('ADMIN')")
     public ResponseEntity<?> getTrackingForAdmin(@PathVariable Long orderId) {
         try {

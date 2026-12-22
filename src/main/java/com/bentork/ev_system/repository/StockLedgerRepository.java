@@ -13,9 +13,16 @@ public interface StockLedgerRepository extends JpaRepository<StockLedger, Long> 
 
     List<StockLedger> findByProductIdOrderByTransactionDateDesc(Long productId);
 
-    @Query("SELECT COALESCE(SUM(CASE WHEN sl.transactionType = 'IN' THEN sl.quantity ELSE 0 END), 0) - " +
-           "COALESCE(SUM(CASE WHEN sl.transactionType = 'OUT' THEN sl.quantity ELSE 0 END), 0) + " +
-           "COALESCE(SUM(CASE WHEN sl.transactionType = 'ADJUSTMENT' THEN sl.quantity ELSE 0 END), 0) " +
+    @Query("SELECT COALESCE(SUM(CASE WHEN sl.transactionType = com.bentork.ev_system.enums.StockTransactionType.IN THEN sl.quantity ELSE 0 END), 0L) - " +
+           "COALESCE(SUM(CASE WHEN sl.transactionType = com.bentork.ev_system.enums.StockTransactionType.OUT THEN sl.quantity ELSE 0 END), 0L) + " +
+           "COALESCE(SUM(CASE WHEN sl.transactionType = com.bentork.ev_system.enums.StockTransactionType.ADJUSTMENT THEN sl.quantity ELSE 0 END), 0L) " +
            "FROM StockLedger sl WHERE sl.product.id = :productId")
-    Integer getAvailableStockByProductId(@Param("productId") Long productId);
+    Long getAvailableStockByProductId(@Param("productId") Long productId);
+
+    @Query("SELECT sl.product.id, " +
+           "COALESCE(SUM(CASE WHEN sl.transactionType = com.bentork.ev_system.enums.StockTransactionType.IN THEN sl.quantity ELSE 0 END), 0L) - " +
+           "COALESCE(SUM(CASE WHEN sl.transactionType = com.bentork.ev_system.enums.StockTransactionType.OUT THEN sl.quantity ELSE 0 END), 0L) + " +
+           "COALESCE(SUM(CASE WHEN sl.transactionType = com.bentork.ev_system.enums.StockTransactionType.ADJUSTMENT THEN sl.quantity ELSE 0 END), 0L) " +
+           "FROM StockLedger sl GROUP BY sl.product.id")
+    List<Object[]> getAllAvailableStocks();
 }

@@ -7,6 +7,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -63,12 +64,53 @@ public class PurchaseOrderController {
         return ResponseEntity.ok(purchaseOrderService.getPurchaseOrdersByVendorId(vendorId));
     }
 
-    @PutMapping("/{id}/approve")
+    @PutMapping("/{id:[0-9]+}")
+    @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'ADMIN')")
+    public ResponseEntity<?> updatePurchaseOrder(@PathVariable Long id,
+                                                 @Valid @RequestBody PurchaseOrderRequestDTO dto) {
+        String adminEmail = getCurrentUserEmail();
+        try {
+            return ResponseEntity.ok(purchaseOrderService.updatePurchaseOrder(id, dto, adminEmail));
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().startsWith("Purchase Order not found")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+            }
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @DeleteMapping("/{id:[0-9]+}")
+    @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'ADMIN')")
+    public ResponseEntity<?> deletePurchaseOrder(@PathVariable Long id) {
+        String adminEmail = getCurrentUserEmail();
+        try {
+            purchaseOrderService.deletePurchaseOrder(id, adminEmail);
+            return ResponseEntity.ok("Purchase order deleted successfully");
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().startsWith("Purchase Order not found")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+            }
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @PutMapping("/{id:[0-9]+}/approve")
     @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'ADMIN')")
     public ResponseEntity<?> approvePurchaseOrder(@PathVariable Long id) {
         String adminEmail = getCurrentUserEmail();
         try {
             return ResponseEntity.ok(purchaseOrderService.approvePurchaseOrder(id, adminEmail));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @PutMapping("/{id:[0-9]+}/cancel")
+    @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'ADMIN')")
+    public ResponseEntity<?> cancelPurchaseOrder(@PathVariable Long id) {
+        String adminEmail = getCurrentUserEmail();
+        try {
+            return ResponseEntity.ok(purchaseOrderService.cancelPurchaseOrder(id, adminEmail));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }

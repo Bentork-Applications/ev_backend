@@ -34,12 +34,24 @@ public class ProductService {
             }
         }
 
+        if (dto.getBarcode() != null && !dto.getBarcode().trim().isEmpty()) {
+            String normalizedBarcode = dto.getBarcode().trim();
+            if (productRepository.existsByBarcode(normalizedBarcode)) {
+                throw new IllegalArgumentException(
+                        "Product with barcode '" + normalizedBarcode + "' already exists");
+            }
+            dto.setBarcode(normalizedBarcode);
+        } else {
+            dto.setBarcode(null);
+        }
+
         Product product = new Product();
         product.setName(dto.getName());
         product.setCategory(dto.getCategory());
         product.setDescription(dto.getDescription());
         product.setModelNumber(dto.getModelNumber());
         product.setBrand(dto.getBrand());
+        product.setBarcode(dto.getBarcode());
         product.setVoltage(dto.getVoltage());
         product.setCapacity(dto.getCapacity());
         product.setChemistry(dto.getChemistry());
@@ -62,11 +74,42 @@ public class ProductService {
         Product product = productRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Product not found with ID: " + id));
 
-        if (dto.getName() != null) product.setName(dto.getName());
+        if (dto.getName() != null) {
+            if (dto.getName().trim().isEmpty()) {
+                throw new IllegalArgumentException("Product name cannot be blank");
+            }
+            product.setName(dto.getName().trim());
+        }
         if (dto.getCategory() != null) product.setCategory(dto.getCategory());
         if (dto.getDescription() != null) product.setDescription(dto.getDescription());
         if (dto.getModelNumber() != null) product.setModelNumber(dto.getModelNumber());
         if (dto.getBrand() != null) product.setBrand(dto.getBrand());
+
+        // Check duplicate (name, modelNumber) if either changed
+        if ((dto.getName() != null || dto.getModelNumber() != null)
+                && product.getModelNumber() != null && !product.getModelNumber().trim().isEmpty()) {
+            boolean duplicateOwnedByOther = productRepository
+                    .findByNameAndModelNumber(product.getName(), product.getModelNumber()).stream()
+                    .anyMatch(p -> !p.getId().equals(id));
+            if (duplicateOwnedByOther) {
+                throw new IllegalArgumentException(
+                        "Product with name '" + product.getName() + "' and model number '"
+                                + product.getModelNumber() + "' already exists");
+            }
+        }
+
+        if (dto.getBarcode() != null) {
+            String normalizedBarcode = dto.getBarcode().trim();
+            if (normalizedBarcode.isEmpty()) {
+                product.setBarcode(null);
+            } else if (!normalizedBarcode.equals(product.getBarcode())) {
+                if (productRepository.existsByBarcode(normalizedBarcode)) {
+                    throw new IllegalArgumentException(
+                            "Product with barcode '" + normalizedBarcode + "' already exists");
+                }
+                product.setBarcode(normalizedBarcode);
+            }
+        }
         if (dto.getVoltage() != null) product.setVoltage(dto.getVoltage());
         if (dto.getCapacity() != null) product.setCapacity(dto.getCapacity());
         if (dto.getChemistry() != null) product.setChemistry(dto.getChemistry());
@@ -155,6 +198,13 @@ public class ProductService {
     // ==================== MAPPER ====================
 
     private ProductResponse mapToResponse(Product product) {
+        return toResponse(product);
+    }
+
+    public static ProductResponse toResponse(Product product) {
+        if (product == null) {
+            return null;
+        }
         ProductResponse response = new ProductResponse();
         response.setId(product.getId());
         response.setName(product.getName());
@@ -162,6 +212,7 @@ public class ProductService {
         response.setDescription(product.getDescription());
         response.setModelNumber(product.getModelNumber());
         response.setBrand(product.getBrand());
+        response.setBarcode(product.getBarcode());
         response.setVoltage(product.getVoltage());
         response.setCapacity(product.getCapacity());
         response.setChemistry(product.getChemistry());

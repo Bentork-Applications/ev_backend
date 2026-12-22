@@ -7,7 +7,9 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
@@ -207,12 +209,12 @@ public class OrderService {
 
         Order saved = orderRepository.save(order);
         log.info("Order {} production status updated to '{}' by Production Admin {}",
-                orderId, targetProdStatus.getValue(), productionAdminEmail);
+                orderId, targetProdStatus.getValue(), PiiMaskingUtil.maskEmail(productionAdminEmail));
 
-        userNotificationService.createNotification(saved.getAssignedUserId(),
+        notifyAssignedUserSafely(saved.getAssignedUserId(),
+                saved.getOrderNumber(),
                 "Production Update",
-                "Your order " + saved.getOrderNumber() + " is now in production status: " + targetProdStatus.getValue() + ".",
-                "ORDER_UPDATE");
+                "Your order " + saved.getOrderNumber() + " is now in production status: " + targetProdStatus.getValue() + ".");
 
         return mapToResponse(saved);
     }
@@ -220,15 +222,34 @@ public class OrderService {
     // ==================== SCM ADMIN METHODS ====================
 
     /**
-     * Get all orders where production is completed (ready for SCM processing, or already processed/dispatched).
+     * Get all orders where production is completed (ready for SCM processing, processed, dispatched, or delivered).
      */
     public List<OrderResponse> getScmOrders() {
-        List<String> scmStatuses = Arrays.asList(
+        return getScmOrders(null);
+    }
+
+    /**
+     * Get SCM-visible orders, optionally filtered by a single SCM lifecycle status.
+     */
+    public List<OrderResponse> getScmOrders(String statusFilter) {
+        List<String> allowedScmStatuses = Arrays.asList(
                 OrderStatus.PRODUCTION_COMPLETE.getValue(),
                 OrderStatus.SCM_COMPLETE.getValue(),
-                OrderStatus.DISPATCHED.getValue()
+                OrderStatus.DISPATCHED.getValue(),
+                OrderStatus.DELIVERED.getValue()
         );
-        return orderRepository.findByOrderStatusInOrderByCreatedAtDesc(scmStatuses).stream()
+        if (statusFilter != null && !statusFilter.trim().isEmpty()) {
+            OrderStatus parsed = OrderStatus.fromString(statusFilter);
+            if (parsed == null || !allowedScmStatuses.contains(parsed.getValue())) {
+                throw new IllegalArgumentException(
+                        "Invalid SCM status filter: " + statusFilter
+                                + ". Allowed values: production_complete, scm_complete, dispatched, delivered");
+            }
+            return orderRepository.findByOrderStatusInOrderByCreatedAtDesc(List.of(parsed.getValue())).stream()
+                    .map(this::mapToResponse)
+                    .collect(Collectors.toList());
+        }
+        return orderRepository.findByOrderStatusInOrderByCreatedAtDesc(allowedScmStatuses).stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }
@@ -250,7 +271,7 @@ public class OrderService {
     /**
      * Fill SCM details and mark order as SCM_COMPLETE (SCM Admin only).
      * Accepts per-item warranty and barcodes via ScmItemDTO.
-     * Creates BatteryData records for each barcode with item-specific warranty.
+     * Creates BatteryData records for each barcode with item-specific full & service warranties.
      * Order-level warranty is set to the max across all items for summary.
      */
     @Transactional
@@ -263,13 +284,51 @@ public class OrderService {
             throw new IllegalArgumentException("SCM details can only be filled when order status is PRODUCTION_COMPLETE. Current status: " + order.getOrderStatus());
         }
 
+        if (dto.getItems() == null || dto.getItems().isEmpty()) {
+            throw new IllegalArgumentException("At least one item is required");
+        }
+        if (order.getOrderItems() == null || order.getOrderItems().isEmpty()) {
+            throw new IllegalArgumentException("Order has no line items to assign SCM details");
+        }
+
+        String invoiceNumber = dto.getInvoiceNumber() != null ? dto.getInvoiceNumber().trim() : "";
+        String trackingId = dto.getTrackingId() != null ? dto.getTrackingId().trim() : "";
+        if (invoiceNumber.isEmpty()) {
+            throw new IllegalArgumentException("Invoice number is required");
+        }
+        if (trackingId.isEmpty()) {
+            throw new IllegalArgumentException("Tracking ID is required");
+        }
+
+        LocalDate orderWarrantyStart = parseIsoDate(dto.getWarrantyStartDate(), "warrantyStartDate", false);
+        LocalDate orderWarrantyEnd = parseIsoDate(dto.getWarrantyEndDate(), "warrantyEndDate", false);
+        validateWarrantyRange(orderWarrantyStart, orderWarrantyEnd, "order");
+
         List<BatteryData> batteryDataList = new ArrayList<>();
         List<String> allBarcodes = new ArrayList<>();
+        Set<Long> seenOrderItemIds = new HashSet<>();
+        Set<String> seenBarcodes = new HashSet<>();
         int maxServiceWarranty = 0;
         int maxFullWarranty = 0;
         int totalBarcodesProvided = 0;
 
         for (ScmItemDTO scmItem : dto.getItems()) {
+            if (scmItem.getOrderItemId() == null) {
+                throw new IllegalArgumentException("Order item ID is required");
+            }
+            if (!seenOrderItemIds.add(scmItem.getOrderItemId())) {
+                throw new IllegalArgumentException("Duplicate order item ID in request: " + scmItem.getOrderItemId());
+            }
+            if (scmItem.getServiceWarrantyMonths() == null || scmItem.getServiceWarrantyMonths() < 0) {
+                throw new IllegalArgumentException("Service warranty months must be 0 or more");
+            }
+            if (scmItem.getFullWarrantyMonths() == null || scmItem.getFullWarrantyMonths() < 0) {
+                throw new IllegalArgumentException("Full warranty months must be 0 or more");
+            }
+            if (scmItem.getBarcodes() == null || scmItem.getBarcodes().isEmpty()) {
+                throw new IllegalArgumentException("At least one barcode is required for order item ID: " + scmItem.getOrderItemId());
+            }
+
             // Validate the order item exists and belongs to this order
             OrderItem orderItem = orderItemRepository.findById(scmItem.getOrderItemId())
                     .orElseThrow(() -> new IllegalArgumentException(
@@ -288,50 +347,85 @@ public class OrderService {
                         + ") for item '" + orderItem.getProductDetails() + "'");
             }
 
-            // Set per-item warranty
-            int itemTotalWarranty = scmItem.getServiceWarrantyMonths() + scmItem.getFullWarrantyMonths();
-            orderItem.setServiceWarrantyMonths(scmItem.getServiceWarrantyMonths());
-            orderItem.setFullWarrantyMonths(scmItem.getFullWarrantyMonths());
+            // Trim, reject blank/duplicate barcodes, and check existing BatteryData uniqueness
+            List<String> normalizedBarcodes = new ArrayList<>(scmItem.getBarcodes().size());
+            for (String rawBarcode : scmItem.getBarcodes()) {
+                if (rawBarcode == null || rawBarcode.trim().isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "Barcode cannot be blank for item '" + orderItem.getProductDetails() + "'");
+                }
+                String barcode = rawBarcode.trim();
+                if (!seenBarcodes.add(barcode)) {
+                    throw new IllegalArgumentException("Duplicate barcode in request: " + barcode);
+                }
+                if (batteryDataRepository.existsByBarcode(barcode)) {
+                    throw new IllegalArgumentException("Battery with barcode '" + barcode + "' already exists");
+                }
+                normalizedBarcodes.add(barcode);
+            }
+
+            // Parse and validate per-item warranty dates
+            LocalDate itemStart = parseIsoDate(scmItem.getWarrantyStartDate(), "items.warrantyStartDate", false);
+            LocalDate itemEnd = parseIsoDate(scmItem.getWarrantyEndDate(), "items.warrantyEndDate", false);
+            validateWarrantyRange(itemStart, itemEnd, "order item '" + orderItem.getProductDetails() + "'");
+
+            int fullMonths = scmItem.getFullWarrantyMonths();
+            int serviceMonths = scmItem.getServiceWarrantyMonths();
+            int itemTotalWarranty = serviceMonths + fullMonths;
+
+            LocalDate fullStartDate = itemStart != null
+                    ? itemStart
+                    : (orderWarrantyStart != null ? orderWarrantyStart : LocalDate.now());
+            if (itemStart == null && orderWarrantyStart != null && itemEnd != null) {
+                validateWarrantyRange(orderWarrantyStart, itemEnd, "order item '" + orderItem.getProductDetails() + "'");
+            }
+            LocalDate fullEndDate = itemEnd != null ? itemEnd : fullStartDate.plusMonths(fullMonths);
+            if (itemStart == null && orderWarrantyStart == null && itemEnd != null && fullStartDate.isAfter(fullEndDate)) {
+                fullStartDate = fullEndDate;
+            }
+
+            // Service warranty extends sequentially beyond full warranty (matches BatteryData model contract)
+            LocalDate serviceStartDate = serviceMonths > 0 ? fullEndDate : null;
+            LocalDate serviceEndDate = serviceMonths > 0 ? fullEndDate.plusMonths(serviceMonths) : null;
+
+            // Set per-item warranty and normalized barcodes
+            orderItem.setServiceWarrantyMonths(serviceMonths);
+            orderItem.setFullWarrantyMonths(fullMonths);
             orderItem.setTotalWarrantyMonths(itemTotalWarranty);
-            orderItem.setBarcodes(String.join(",", scmItem.getBarcodes()));
-            if (scmItem.getWarrantyStartDate() != null && !scmItem.getWarrantyStartDate().isEmpty()) {
-                orderItem.setWarrantyStartDate(LocalDate.parse(scmItem.getWarrantyStartDate()));
-            }
-            if (scmItem.getWarrantyEndDate() != null && !scmItem.getWarrantyEndDate().isEmpty()) {
-                orderItem.setWarrantyEndDate(LocalDate.parse(scmItem.getWarrantyEndDate()));
-            }
+            orderItem.setBarcodes(String.join(",", normalizedBarcodes));
+            orderItem.setWarrantyStartDate(fullStartDate);
+            orderItem.setWarrantyEndDate(fullEndDate);
 
             // Track max warranty for order-level summary
-            maxServiceWarranty = Math.max(maxServiceWarranty, scmItem.getServiceWarrantyMonths());
-            maxFullWarranty = Math.max(maxFullWarranty, scmItem.getFullWarrantyMonths());
+            maxServiceWarranty = Math.max(maxServiceWarranty, serviceMonths);
+            maxFullWarranty = Math.max(maxFullWarranty, fullMonths);
 
             // Collect all barcodes
-            allBarcodes.addAll(scmItem.getBarcodes());
-            totalBarcodesProvided += scmItem.getBarcodes().size();
+            allBarcodes.addAll(normalizedBarcodes);
+            totalBarcodesProvided += normalizedBarcodes.size();
 
-            // Create BatteryData records with item-specific warranty and product details
-            for (String barcode : scmItem.getBarcodes()) {
+            // Create BatteryData records with item-specific full and service warranties
+            for (String barcode : normalizedBarcodes) {
                 BatteryData batteryData = new BatteryData();
                 batteryData.setCustomerName(order.getCustomerName());
                 batteryData.setProductDetails(orderItem.getProductDetails());
-                batteryData.setInvoiceNumber(dto.getInvoiceNumber());
+                batteryData.setInvoiceNumber(invoiceNumber);
                 batteryData.setBarcode(barcode);
-                
-                if (scmItem.getWarrantyStartDate() != null && !scmItem.getWarrantyStartDate().isEmpty()) {
-                    batteryData.setWarrantyStartDate(LocalDate.parse(scmItem.getWarrantyStartDate()));
-                } else {
-                    batteryData.setWarrantyStartDate(LocalDate.now());
-                }
-
-                if (scmItem.getWarrantyEndDate() != null && !scmItem.getWarrantyEndDate().isEmpty()) {
-                    batteryData.setWarrantyEndDate(LocalDate.parse(scmItem.getWarrantyEndDate()));
-                } else {
-                    batteryData.setWarrantyEndDate(LocalDate.now().plusMonths(itemTotalWarranty));
-                }
-                
+                batteryData.setWarrantyStartDate(fullStartDate);
+                batteryData.setWarrantyEndDate(fullEndDate);
+                batteryData.setServiceWarrantyStartDate(serviceStartDate);
+                batteryData.setServiceWarrantyEndDate(serviceEndDate);
                 batteryData.setCreatedByAdminEmail(scmAdminEmail);
                 batteryDataList.add(batteryData);
             }
+        }
+
+        // Ensure every OrderItem belonging to the order was provided
+        if (seenOrderItemIds.size() != order.getOrderItems().size()) {
+            throw new IllegalArgumentException(
+                    "SCM details must be provided for all order items ("
+                    + order.getOrderItems().size() + " expected, "
+                    + seenOrderItemIds.size() + " provided).");
         }
 
         // Validate total barcodes match total order quantity
@@ -344,20 +438,20 @@ public class OrderService {
         }
 
         // Fill order-level SCM fields
-        order.setInvoiceNumber(dto.getInvoiceNumber());
+        order.setInvoiceNumber(invoiceNumber);
         order.setBarcode(String.join(",", allBarcodes));
         order.setServiceWarrantyMonths(maxServiceWarranty);
         order.setFullWarrantyMonths(maxFullWarranty);
         order.setTotalWarrantyMonths(maxServiceWarranty + maxFullWarranty);
-        order.setTrackingId(dto.getTrackingId());
-        
-        if (dto.getWarrantyStartDate() != null && !dto.getWarrantyStartDate().isEmpty()) {
-            order.setWarrantyStartDate(LocalDate.parse(dto.getWarrantyStartDate()));
+        order.setTrackingId(trackingId);
+
+        if (orderWarrantyStart != null) {
+            order.setWarrantyStartDate(orderWarrantyStart);
         }
-        if (dto.getWarrantyEndDate() != null && !dto.getWarrantyEndDate().isEmpty()) {
-            order.setWarrantyEndDate(LocalDate.parse(dto.getWarrantyEndDate()));
+        if (orderWarrantyEnd != null) {
+            order.setWarrantyEndDate(orderWarrantyEnd);
         }
-        
+
         order.setScmUpdatedByEmail(scmAdminEmail);
         order.setOrderStatus(OrderStatus.SCM_COMPLETE.getValue());
         order.setScmCompletedAt(LocalDateTime.now());
@@ -366,12 +460,12 @@ public class OrderService {
         batteryDataRepository.saveAll(batteryDataList);
 
         log.info("Order {} SCM details filled by SCM Admin {}. Created {} BatteryData records.",
-                orderId, scmAdminEmail, totalBarcodesProvided);
+                orderId, PiiMaskingUtil.maskEmail(scmAdminEmail), totalBarcodesProvided);
 
-        userNotificationService.createNotification(saved.getAssignedUserId(),
+        notifyAssignedUserSafely(saved.getAssignedUserId(),
+                saved.getOrderNumber(),
                 "SCM Processing Complete",
-                "Your order " + saved.getOrderNumber() + " has been processed for shipping.",
-                "ORDER_UPDATE");
+                "Your order " + saved.getOrderNumber() + " has been processed for shipping.");
 
         return mapToResponse(saved);
     }
@@ -379,6 +473,7 @@ public class OrderService {
     /**
      * Mark an SCM-complete order as dispatched (SCM Admin only).
      */
+    @Transactional
     public OrderResponse markDispatched(Long orderId, String scmAdminEmail) {
         Order order = findOrderById(orderId);
 
@@ -391,13 +486,23 @@ public class OrderService {
         order.setDispatchedAt(LocalDateTime.now());
         order.setScmUpdatedByEmail(scmAdminEmail);
 
+        OrderTracking tracking = new OrderTracking();
+        tracking.setOrder(order);
+        tracking.setStatus("dispatched");
+        tracking.setDescription(order.getTrackingId() != null && !order.getTrackingId().isBlank()
+                ? "Order dispatched (Tracking ID: " + order.getTrackingId() + ")"
+                : "Order dispatched");
+        tracking.setCreatedByAdminEmail(scmAdminEmail);
+        tracking.setTrackingTimestamp(LocalDateTime.now());
+        order.getTrackingUpdates().add(tracking);
+
         Order saved = orderRepository.save(order);
         log.info("Order {} marked as DISPATCHED by SCM Admin {}", orderId, PiiMaskingUtil.maskEmail(scmAdminEmail));
 
-        userNotificationService.createNotification(saved.getAssignedUserId(),
+        notifyAssignedUserSafely(saved.getAssignedUserId(),
+                saved.getOrderNumber(),
                 "Order Dispatched",
-                "Your order " + saved.getOrderNumber() + " has been dispatched!",
-                "ORDER_UPDATE");
+                "Your order " + saved.getOrderNumber() + " has been dispatched!");
 
         return mapToResponse(saved);
     }
@@ -425,7 +530,8 @@ public class OrderService {
         OrderTracking tracking = new OrderTracking();
         tracking.setOrder(order);
         tracking.setStatus("delivered");
-        tracking.setDescription(adminNotes != null ? "Admin confirmed delivery: " + adminNotes
+        String trimmedNotes = (adminNotes != null && !adminNotes.trim().isEmpty()) ? adminNotes.trim() : null;
+        tracking.setDescription(trimmedNotes != null ? "Admin confirmed delivery: " + trimmedNotes
                 : "Admin confirmed delivery");
         tracking.setCreatedByAdminEmail(scmAdminEmail);
         tracking.setTrackingTimestamp(LocalDateTime.now());
@@ -434,10 +540,10 @@ public class OrderService {
         Order saved = orderRepository.save(order);
         log.info("Order {} marked as DELIVERED by Admin {}", orderId, PiiMaskingUtil.maskEmail(scmAdminEmail));
 
-        userNotificationService.createNotification(saved.getAssignedUserId(),
+        notifyAssignedUserSafely(saved.getAssignedUserId(),
+                saved.getOrderNumber(),
                 "Order Delivered",
-                "Your order " + saved.getOrderNumber() + " has been confirmed as delivered.",
-                "ORDER_UPDATE");
+                "Your order " + saved.getOrderNumber() + " has been confirmed as delivered.");
 
         return mapToResponse(saved);
     }
@@ -490,11 +596,11 @@ public class OrderService {
                 saved.getOrderNumber(), dto.getAmount(), salesAdminEmail,
                 saved.getReceivedAmount(), saved.getPendingAmount());
 
-        userNotificationService.createNotification(saved.getAssignedUserId(),
+        notifyAssignedUserSafely(saved.getAssignedUserId(),
+                saved.getOrderNumber(),
                 "Payment Received",
                 "Payment of " + dto.getAmount() + " recorded for order " + saved.getOrderNumber()
-                        + ". Pending: " + saved.getPendingAmount(),
-                "ORDER_UPDATE");
+                        + ". Pending: " + saved.getPendingAmount());
 
         return mapToResponse(saved);
     }
@@ -576,6 +682,19 @@ public class OrderService {
     private Order findOrderById(Long orderId) {
         return orderRepository.findById(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found with ID: " + orderId));
+    }
+
+    private void notifyAssignedUserSafely(Long assignedUserId, String orderNumber, String title, String message) {
+        if (assignedUserId == null) {
+            log.warn("Skipping '{}' notification for order {}: assignedUserId is null", title, orderNumber);
+            return;
+        }
+        try {
+            userNotificationService.createNotification(assignedUserId, title, message, "ORDER_UPDATE");
+        } catch (Exception e) {
+            log.warn("Failed to send '{}' notification for order {} to user {}: {}",
+                    title, orderNumber, assignedUserId, e.getMessage());
+        }
     }
 
     private String normalizeOrderMobile(String rawMobile) {

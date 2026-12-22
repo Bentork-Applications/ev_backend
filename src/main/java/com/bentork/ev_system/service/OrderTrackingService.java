@@ -16,6 +16,7 @@ import com.bentork.ev_system.model.User;
 import com.bentork.ev_system.repository.OrderRepository;
 import com.bentork.ev_system.repository.OrderTrackingRepository;
 import com.bentork.ev_system.repository.UserRepository;
+import com.bentork.ev_system.util.PiiMaskingUtil;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -52,7 +53,7 @@ public class OrderTrackingService {
         }
 
         OrderTracking saved = orderTrackingRepository.save(tracking);
-        log.info("Added tracking update to order {} by Admin {}", orderId, adminEmail);
+        log.info("Added tracking update to order {} by Admin {}", orderId, PiiMaskingUtil.maskEmail(adminEmail));
 
         return mapToResponse(saved);
     }
@@ -75,7 +76,7 @@ public class OrderTrackingService {
         }
 
         OrderTracking saved = orderTrackingRepository.save(tracking);
-        log.info("Updated tracking event {} by Admin {}", trackingId, adminEmail);
+        log.info("Updated tracking event {} by Admin {}", trackingId, PiiMaskingUtil.maskEmail(adminEmail));
 
         return mapToResponse(saved);
     }
@@ -86,7 +87,7 @@ public class OrderTrackingService {
             throw new IllegalArgumentException("Order tracking event not found with ID: " + trackingId);
         }
         orderTrackingRepository.deleteById(trackingId);
-        log.info("Deleted tracking event {} by Admin {}", trackingId, adminEmail);
+        log.info("Deleted tracking event {} by Admin {}", trackingId, PiiMaskingUtil.maskEmail(adminEmail));
     }
 
     public List<OrderTrackingResponseDTO> getTrackingForOrder(Long orderId) {

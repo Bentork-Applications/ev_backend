@@ -485,6 +485,11 @@ public class QuotationService {
         Long assignedUserId = findOrCreateAssignedUserId(company);
         order.setAssignedUserId(assignedUserId);
 
+        if (quotation.getItems() == null || quotation.getItems().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Quotation must have at least one line item before converting to an order");
+        }
+
         // Map QuotationItems → OrderItems
         StringBuilder productDetailsSb = new StringBuilder();
         int totalQuantity = 0;
@@ -502,8 +507,9 @@ public class QuotationService {
             productDetailsSb.append(qi.getProductDescription());
         }
 
-        // Legacy fields
-        order.setProductDetails(productDetailsSb.length() > 0 ? productDetailsSb.toString() : "From Quotation");
+        // Legacy fields (cap productDetails safely at column length 255)
+        String combinedDetails = productDetailsSb.length() > 0 ? productDetailsSb.toString() : "From Quotation";
+        order.setProductDetails(combinedDetails.length() > 255 ? combinedDetails.substring(0, 255) : combinedDetails);
         order.setQuantity(totalQuantity > 0 ? totalQuantity : 1);
 
         Order savedOrder = orderRepository.save(order);
@@ -541,15 +547,15 @@ public class QuotationService {
 
     /**
      * Find a user to assign the order to. Tries the company's phone number first,
-     * then falls back to user ID 1 as a default.
+     * then falls back to user ID 1 only if that user exists; otherwise returns null.
      */
     private Long findOrCreateAssignedUserId(SalesCompany company) {
         if (company.getPhone() != null && !company.getPhone().isEmpty()) {
             return userRepository.findByMobile(company.getPhone())
                     .map(User::getId)
-                    .orElse(1L);
+                    .orElseGet(() -> userRepository.findById(1L).map(User::getId).orElse(null));
         }
-        return 1L; // Default user
+        return userRepository.findById(1L).map(User::getId).orElse(null);
     }
 
     public QuotationResponse mapToResponse(Quotation q) {

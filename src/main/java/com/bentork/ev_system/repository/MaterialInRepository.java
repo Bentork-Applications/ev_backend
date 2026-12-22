@@ -9,4 +9,6 @@ import java.util.Optional;
 @Repository
 public interface MaterialInRepository extends JpaRepository<MaterialIn, Long> {
     Optional<MaterialIn> findByReceiptNumber(String receiptNumber);
+
+    boolean existsByPurchaseOrderId(Long purchaseOrderId);
 }

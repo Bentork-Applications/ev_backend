@@ -3,6 +3,7 @@ package com.bentork.ev_system.dto.request;
 import java.util.List;
 
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 
@@ -12,7 +13,7 @@ public class ScmItemDTO {
     private Long orderItemId;
 
     @NotEmpty(message = "At least one barcode is required per item")
-    private List<String> barcodes;
+    private List<@NotBlank(message = "Barcode cannot be blank") String> barcodes;
 
     @NotNull(message = "Service warranty (months) is required")
     @Min(value = 0, message = "Service warranty must be 0 or more months")

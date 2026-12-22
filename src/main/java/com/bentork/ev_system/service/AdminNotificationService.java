@@ -38,7 +38,7 @@ public class AdminNotificationService implements IAdminNotificationService {
 
     // 🔔 CREATE notification for new user registration
     public void notifyNewUserRegistration(String userName) {
-        List<Admin> admins = adminRepository.findAll();
+        List<Admin> admins = adminRepository.findByActiveTrue();
 
         for (Admin admin : admins) {
             AdminNotification notification = new AdminNotification();
@@ -130,7 +130,7 @@ public class AdminNotificationService implements IAdminNotificationService {
     }
 
     public void createSystemNotification(String message, String type) {
-        List<Admin> admins = adminRepository.findAll();
+        List<Admin> admins = adminRepository.findByActiveTrue();
 
         for (Admin admin : admins) {
             AdminNotification notification = new AdminNotification();

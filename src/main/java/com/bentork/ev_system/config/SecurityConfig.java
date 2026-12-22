@@ -187,6 +187,9 @@ public class SecurityConfig {
                                                 .requestMatchers("/api/orders/sales/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/orders/production/**").hasAnyAuthority("PRODUCTION_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/orders/scm/**").hasAnyAuthority("SCM_ADMIN", "ADMIN")
+                                                .requestMatchers(HttpMethod.POST, "/api/orders/*/tracking").hasAnyAuthority("SCM_ADMIN", "ADMIN")
+                                                .requestMatchers(HttpMethod.PUT, "/api/orders/tracking/*").hasAnyAuthority("SCM_ADMIN", "ADMIN")
+                                                .requestMatchers(HttpMethod.DELETE, "/api/orders/tracking/*").hasAnyAuthority("SCM_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/orders/admin/**").hasAuthority("ADMIN")
                                                 .requestMatchers("/api/orders/user/**").hasAnyAuthority("ROLE_USER", "DEALER")
 

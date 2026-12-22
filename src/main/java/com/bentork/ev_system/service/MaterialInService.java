@@ -2,8 +2,10 @@ package com.bentork.ev_system.service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.UUID;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
@@ -36,9 +38,13 @@ public class MaterialInService {
 
     @Transactional
     public MaterialInResponseDTO processMaterialIn(MaterialInRequestDTO dto, String receivedByEmail) {
-        PurchaseOrder po = purchaseOrderRepository.findById(dto.getPurchaseOrderId())
+        if (dto.getItems() == null || dto.getItems().isEmpty()) {
+            throw new IllegalArgumentException("At least one item must be received");
+        }
+
+        PurchaseOrder po = purchaseOrderRepository.findByIdWithLock(dto.getPurchaseOrderId())
                 .orElseThrow(() -> new IllegalArgumentException("Purchase Order not found with id: " + dto.getPurchaseOrderId()));
-        
+
         if (po.getStatus() != PurchaseOrderStatus.APPROVED && po.getStatus() != PurchaseOrderStatus.PARTIALLY_FULFILLED) {
             throw new IllegalArgumentException("Cannot receive materials for a PO with status: " + po.getStatus());
         }
@@ -50,31 +56,38 @@ public class MaterialInService {
         materialIn.setReceivedDate(LocalDate.now());
         materialIn.setReceivedByEmail(receivedByEmail);
         materialIn.setNotes(dto.getNotes());
-        
+
         MaterialIn savedMaterialIn = materialInRepository.save(materialIn);
-        
-        boolean allItemsFulfilled = true;
+
+        Set<Long> seenPoItemIds = new HashSet<>();
 
         for (MaterialInItemRequestDTO itemDto : dto.getItems()) {
+            if (itemDto.getPoItemId() == null) {
+                throw new IllegalArgumentException("Purchase Order Item ID is required");
+            }
+            if (!seenPoItemIds.add(itemDto.getPoItemId())) {
+                throw new IllegalArgumentException("Duplicate PO Item ID in request: " + itemDto.getPoItemId());
+            }
+            if (itemDto.getReceivedQuantity() == null || itemDto.getReceivedQuantity() <= 0) {
+                throw new IllegalArgumentException("Received quantity must be greater than zero");
+            }
+
             PurchaseOrderItem poItem = purchaseOrderItemRepository.findById(itemDto.getPoItemId())
                     .orElseThrow(() -> new IllegalArgumentException("PO Item not found with id: " + itemDto.getPoItemId()));
-            
+
             if (!poItem.getPurchaseOrder().getId().equals(po.getId())) {
                 throw new IllegalArgumentException("PO Item does not belong to the specified Purchase Order");
             }
 
-            int remainingQty = poItem.getQuantity() - poItem.getReceivedQuantity();
+            int currentReceived = poItem.getReceivedQuantity() != null ? poItem.getReceivedQuantity() : 0;
+            int remainingQty = poItem.getQuantity() - currentReceived;
             if (itemDto.getReceivedQuantity() > remainingQty) {
                 throw new IllegalArgumentException("Cannot receive more than ordered for item id: " + poItem.getId());
             }
 
             // Update PO Item received quantity
-            poItem.setReceivedQuantity(poItem.getReceivedQuantity() + itemDto.getReceivedQuantity());
+            poItem.setReceivedQuantity(currentReceived + itemDto.getReceivedQuantity());
             purchaseOrderItemRepository.save(poItem);
-            
-            if (poItem.getReceivedQuantity() < poItem.getQuantity()) {
-                allItemsFulfilled = false;
-            }
 
             // Create Stock Ledger entry
             StockLedger ledgerEntry = new StockLedger();
@@ -86,8 +99,14 @@ public class MaterialInService {
             ledgerEntry.setCreatedByEmail(receivedByEmail);
             stockLedgerRepository.save(ledgerEntry);
         }
-        
-        // Update PO Status
+
+        // Update PO status only after checking ALL items belonging to this Purchase Order
+        boolean allItemsFulfilled = !po.getOrderItems().isEmpty() && po.getOrderItems().stream()
+                .allMatch(item -> {
+                    int received = item.getReceivedQuantity() != null ? item.getReceivedQuantity() : 0;
+                    return received >= item.getQuantity();
+                });
+
         po.setStatus(allItemsFulfilled ? PurchaseOrderStatus.FULFILLED : PurchaseOrderStatus.PARTIALLY_FULFILLED);
         purchaseOrderRepository.save(po);
 

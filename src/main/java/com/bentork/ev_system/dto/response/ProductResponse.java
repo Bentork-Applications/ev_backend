@@ -10,6 +10,7 @@ public class ProductResponse {
     private String description;
     private String modelNumber;
     private String brand;
+    private String barcode;
     private String voltage;
     private String capacity;
     private String chemistry;
@@ -70,6 +71,14 @@ public class ProductResponse {
 
     public void setBrand(String brand) {
         this.brand = brand;
+    }
+
+    public String getBarcode() {
+        return barcode;
+    }
+
+    public void setBarcode(String barcode) {
+        this.barcode = barcode;
     }
 
     public String getVoltage() {

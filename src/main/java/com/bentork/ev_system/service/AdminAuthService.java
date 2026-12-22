@@ -13,8 +13,11 @@ import com.bentork.ev_system.service.interfaces.IAdminAuthService;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -50,8 +53,9 @@ public class AdminAuthService implements IAdminAuthService {
         Admin admin = new Admin();
         admin.setName(request.getName());
         admin.setEmail(request.getEmail());
+        admin.setMobile(request.getMobile());
         admin.setPassword(passwordEncoder.encode(request.getPassword()));
-        
+
         adminRepo.save(admin);
 
         return "Admin registered successfully";
@@ -59,15 +63,45 @@ public class AdminAuthService implements IAdminAuthService {
 
     @Override
     public JwtResponse login(AdminLoginRequest request) {
+        // Resolve Admin table directly so a User sharing the same email/mobile cannot shadow Admin login
+        String identifier = request.getEmailOrMobile();
+        Admin admin = adminRepo.findByEmail(identifier)
+                .or(() -> adminRepo.findByMobile(identifier))
+                .orElse(null);
+
+        if (admin != null) {
+            if (admin.getActive() != null && !admin.getActive()) {
+                throw new DisabledException("Your account has been deactivated. Please contact support.");
+            }
+            String role = admin.getRole();
+            if (role == null || role.trim().isEmpty()) {
+                throw new DisabledException("Your account role has not been assigned yet. Please contact an administrator.");
+            }
+            if (!passwordEncoder.matches(request.getPassword(), admin.getPassword())) {
+                throw new BadCredentialsException("Invalid username or password");
+            }
+            UserDetails adminDetails = new org.springframework.security.core.userdetails.User(
+                    admin.getEmail(),
+                    admin.getPassword(),
+                    List.of(new SimpleGrantedAuthority(role)));
+            return new JwtResponse(jwtUtil.generateToken(adminDetails));
+        }
+
         Authentication auth = authManager.authenticate(
-                new UsernamePasswordAuthenticationToken(request.getEmailOrMobile(), request.getPassword()));
+                new UsernamePasswordAuthenticationToken(identifier, request.getPassword()));
         String token = jwtUtil.generateToken((UserDetails) auth.getPrincipal());
         return new JwtResponse(token);
     }
 
     @Override
     public List<AdminResponse> getAllAdmins() {
-        return adminRepo.findByActiveTrue().stream()
+        return getAllAdmins(false);
+    }
+
+    @Override
+    public List<AdminResponse> getAllAdmins(boolean includeInactive) {
+        List<Admin> admins = includeInactive ? adminRepo.findAll() : adminRepo.findByActiveTrue();
+        return admins.stream()
                 .map(AdminResponse::fromEntity)
                 .collect(Collectors.toList());
     }

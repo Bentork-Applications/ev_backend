@@ -33,7 +33,11 @@ public class AdminAuthController {
 
     @PreAuthorize("hasAuthority('ADMIN')")
     @GetMapping("/alladmin")
-    public ResponseEntity<List<AdminResponse>> getAllAdmin() {
+    public ResponseEntity<List<AdminResponse>> getAllAdmin(
+            @RequestParam(required = false, defaultValue = "false") boolean includeInactive) {
+        if (includeInactive) {
+            return ResponseEntity.ok(adminAuthService.getAllAdmins(true));
+        }
         return ResponseEntity.ok(adminAuthService.getAllAdmins());
     }
 

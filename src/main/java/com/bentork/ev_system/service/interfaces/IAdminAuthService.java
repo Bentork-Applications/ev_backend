@@ -12,6 +12,9 @@ public interface IAdminAuthService {
     String register(AdminSignupRequest request);
     JwtResponse login(AdminLoginRequest request);
     List<AdminResponse> getAllAdmins();
+    default List<AdminResponse> getAllAdmins(boolean includeInactive) {
+        return getAllAdmins();
+    }
     StaffCountResponse getStaffCount();
     String updateRole(com.bentork.ev_system.dto.request.UpdateRoleRequest request);
     void sendOtp(String email);
