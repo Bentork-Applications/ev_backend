@@ -7,8 +7,10 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -23,6 +25,7 @@ import com.bentork.ev_system.dto.request.UpdateProductionStatusDTO;
 import com.bentork.ev_system.dto.request.UpdateScmDetailsDTO;
 import com.bentork.ev_system.dto.response.OrderItemResponse;
 import com.bentork.ev_system.dto.response.OrderResponse;
+import com.bentork.ev_system.dto.response.OrderStockRequirementResponseDTO;
 import com.bentork.ev_system.dto.response.OrderTrackingResponseDTO;
 import com.bentork.ev_system.enums.OrderStatus;
 import com.bentork.ev_system.enums.PaymentStatus;
@@ -32,11 +35,13 @@ import com.bentork.ev_system.model.Order;
 import com.bentork.ev_system.model.OrderItem;
 import com.bentork.ev_system.model.OrderPayment;
 import com.bentork.ev_system.model.OrderTracking;
+import com.bentork.ev_system.model.Product;
 import com.bentork.ev_system.model.User;
 import com.bentork.ev_system.repository.BatteryDataRepository;
 import com.bentork.ev_system.repository.OrderItemRepository;
 import com.bentork.ev_system.repository.OrderPaymentRepository;
 import com.bentork.ev_system.repository.OrderRepository;
+import com.bentork.ev_system.repository.ProductRepository;
 import com.bentork.ev_system.repository.UserRepository;
 import com.bentork.ev_system.service.interfaces.IUserNotificationService;
 import org.springframework.security.core.Authentication;
@@ -55,7 +60,9 @@ public class OrderService {
     private final OrderPaymentRepository orderPaymentRepository;
     private final BatteryDataRepository batteryDataRepository;
     private final UserRepository userRepository;
+    private final ProductRepository productRepository;
     private final IUserNotificationService userNotificationService;
+    private final OrderStockAllocationService orderStockAllocationService;
 
     // ==================== SALES ADMIN METHODS ====================
 
@@ -79,6 +86,7 @@ public class OrderService {
         updatePaymentStatusAndTriggerProduction(order);
 
         Order saved = orderRepository.save(order);
+        orderStockAllocationService.allocateForOrder(saved, salesAdminEmail);
         log.info("Order {} created by Sales Admin {}", saved.getOrderNumber(), PiiMaskingUtil.maskEmail(salesAdminEmail));
 
         userNotificationService.createNotification(assignedUser.getId(),
@@ -93,9 +101,7 @@ public class OrderService {
      * Get orders created by the current Sales Admin.
      */
     public List<OrderResponse> getSalesAdminOrders(String salesAdminEmail) {
-        return orderRepository.findByCreatedByAdminEmailOrderByCreatedAtDesc(salesAdminEmail).stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
+        return mapOrdersToResponses(orderRepository.findByCreatedByAdminEmailOrderByCreatedAtDesc(salesAdminEmail));
     }
 
     /**
@@ -126,6 +132,10 @@ public class OrderService {
 
         applySalesOrderDetails(order, dto);
 
+        // Reverse any prior auto-deducted stock or pending shortage before replacing items
+        orderStockAllocationService.reverseAllocationsForOrder(
+                order, salesAdminEmail, "Order updated — items replaced");
+
         // Replace order items
         order.getOrderItems().clear();
         populateOrderItems(order, dto.getOrderItems());
@@ -134,7 +144,48 @@ public class OrderService {
         updatePaymentStatusAndTriggerProduction(order);
 
         Order saved = orderRepository.save(order);
+        orderStockAllocationService.allocateForOrder(saved, salesAdminEmail);
         log.info("Order {} updated by Sales Admin {}", saved.getOrderNumber(), PiiMaskingUtil.maskEmail(salesAdminEmail));
+
+        return mapToResponse(saved);
+    }
+
+    /**
+     * Cancel a non-terminal order and reverse any deducted stock or open shortage records.
+     */
+    @Transactional
+    public OrderResponse cancelOrder(Long orderId, String reason, String adminEmail) {
+        Order order = findOrderById(orderId);
+        if (!hasSuperAdminAuthority() && !hasAnyAuthority("SCM_ADMIN")
+                && !order.getCreatedByAdminEmail().equals(adminEmail)) {
+            throw new IllegalArgumentException("You do not have permission to cancel this order");
+        }
+
+        OrderStatus current = OrderStatus.fromString(order.getOrderStatus());
+        if (!OrderStatus.isValidTransition(current, OrderStatus.CANCELLED)) {
+            throw new IllegalArgumentException(
+                    "Cannot cancel order in terminal status: " + order.getOrderStatus());
+        }
+
+        order.setOrderStatus(OrderStatus.CANCELLED.getValue());
+        String trimmedReason = (reason != null && !reason.trim().isEmpty()) ? reason.trim() : "Order cancelled";
+        OrderTracking tracking = new OrderTracking();
+        tracking.setOrder(order);
+        tracking.setStatus(OrderStatus.CANCELLED.getValue());
+        tracking.setDescription(trimmedReason);
+        tracking.setCreatedByAdminEmail(adminEmail);
+        tracking.setTrackingTimestamp(LocalDateTime.now());
+        order.getTrackingUpdates().add(tracking);
+
+        Order saved = orderRepository.save(order);
+        orderStockAllocationService.reverseAllocationsForOrder(saved, adminEmail, trimmedReason);
+        log.info("Order {} cancelled by {}. Reason: {}", saved.getOrderNumber(),
+                PiiMaskingUtil.maskEmail(adminEmail), trimmedReason);
+
+        notifyAssignedUserSafely(saved.getAssignedUserId(),
+                saved.getOrderNumber(),
+                "Order Cancelled",
+                "Your order " + saved.getOrderNumber() + " has been cancelled.");
 
         return mapToResponse(saved);
     }
@@ -150,9 +201,7 @@ public class OrderService {
                 ProductionStatus.IN_PROGRESS.getValue(),
                 ProductionStatus.TESTING.getValue()
         );
-        return orderRepository.findByProductionStatusInOrderByCreatedAtDesc(productionStatuses).stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
+        return mapOrdersToResponses(orderRepository.findByProductionStatusInOrderByCreatedAtDesc(productionStatuses));
     }
 
     /**
@@ -161,10 +210,8 @@ public class OrderService {
      * finished the production pipeline and moved on to SCM or dispatch).
      */
     public List<OrderResponse> getCompletedProductionOrders() {
-        return orderRepository.findByProductionStatusOrderByCreatedAtDesc(
-                ProductionStatus.COMPLETED.getValue()).stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
+        return mapOrdersToResponses(orderRepository.findByProductionStatusOrderByCreatedAtDesc(
+                ProductionStatus.COMPLETED.getValue()));
     }
 
     /**
@@ -180,6 +227,7 @@ public class OrderService {
      * Enforces valid transitions: PENDING -> IN_PROGRESS -> COMPLETED.
      * When COMPLETED, automatically sets orderStatus to PRODUCTION_COMPLETE.
      */
+    @Transactional
     public OrderResponse updateProductionStatus(Long orderId, UpdateProductionStatusDTO dto, String productionAdminEmail) {
         Order order = findOrderById(orderId);
 
@@ -245,13 +293,9 @@ public class OrderService {
                         "Invalid SCM status filter: " + statusFilter
                                 + ". Allowed values: production_complete, scm_complete, dispatched, delivered");
             }
-            return orderRepository.findByOrderStatusInOrderByCreatedAtDesc(List.of(parsed.getValue())).stream()
-                    .map(this::mapToResponse)
-                    .collect(Collectors.toList());
+            return mapOrdersToResponses(orderRepository.findByOrderStatusInOrderByCreatedAtDesc(List.of(parsed.getValue())));
         }
-        return orderRepository.findByOrderStatusInOrderByCreatedAtDesc(allowedScmStatuses).stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
+        return mapOrdersToResponses(orderRepository.findByOrderStatusInOrderByCreatedAtDesc(allowedScmStatuses));
     }
 
     /**
@@ -613,10 +657,8 @@ public class OrderService {
     public List<OrderResponse> getUserOrders(String userEmail) {
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
-        
-        return orderRepository.findByAssignedUserIdOrderByCreatedAtDesc(user.getId()).stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
+
+        return mapOrdersToResponses(orderRepository.findByAssignedUserIdOrderByCreatedAtDesc(user.getId()));
     }
 
     /**
@@ -665,9 +707,7 @@ public class OrderService {
      * Get all orders (for ADMIN role — super admin view).
      */
     public List<OrderResponse> getAllOrders() {
-        return orderRepository.findAllByOrderByCreatedAtDesc().stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
+        return mapOrdersToResponses(orderRepository.findAllByOrderByCreatedAtDesc());
     }
 
     /**
@@ -709,9 +749,17 @@ public class OrderService {
     }
 
     private boolean hasSuperAdminAuthority() {
+        return hasAnyAuthority("ADMIN");
+    }
+
+    private boolean hasAnyAuthority(String... roles) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && auth.getAuthorities().stream()
-                .anyMatch(a -> "ADMIN".equals(a.getAuthority()));
+        if (auth == null) {
+            return false;
+        }
+        Set<String> allowed = Set.of(roles);
+        return auth.getAuthorities().stream()
+                .anyMatch(a -> allowed.contains(a.getAuthority()));
     }
 
     private String generateOrderNumber() {
@@ -834,6 +882,16 @@ public class OrderService {
             }
             String productDetails = itemDTO.getProductDetails().trim();
             OrderItem item = new OrderItem(order, productDetails, itemDTO.getQuantity());
+            if (itemDTO.getProductId() != null) {
+                Product product = productRepository.findById(itemDTO.getProductId())
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "Product not found with ID: " + itemDTO.getProductId()));
+                if (!product.isActive()) {
+                    throw new IllegalArgumentException(
+                            "Cannot add inactive product to order: " + product.getName());
+                }
+                item.setProduct(product);
+            }
             LocalDate itemStart = parseIsoDate(itemDTO.getWarrantyStartDate(), "orderItems.warrantyStartDate", false);
             LocalDate itemEnd = parseIsoDate(itemDTO.getWarrantyEndDate(), "orderItems.warrantyEndDate", false);
             validateWarrantyRange(itemStart, itemEnd, "order item '" + productDetails + "'");
@@ -847,7 +905,37 @@ public class OrderService {
         order.setQuantity(totalQuantity);
     }
 
+    private List<OrderResponse> mapOrdersToResponses(List<Order> orders) {
+        if (orders == null || orders.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<Long> orderIds = orders.stream()
+                .map(Order::getId)
+                .filter(id -> id != null)
+                .collect(Collectors.toList());
+        Map<Long, List<OrderStockRequirementResponseDTO>> allocationsByOrderId =
+                orderIds.isEmpty() ? Collections.emptyMap() : orderStockAllocationService.getAllocationsByOrderIds(orderIds);
+        return orders.stream()
+                .map(order -> mapToResponse(order, allocationsByOrderId.getOrDefault(order.getId(), Collections.emptyList())))
+                .collect(Collectors.toList());
+    }
+
     private OrderResponse mapToResponse(Order order) {
+        List<OrderStockRequirementResponseDTO> allocations = order.getId() != null
+                ? orderStockAllocationService.getOrderAllocations(order.getId())
+                : Collections.emptyList();
+        return mapToResponse(order, allocations);
+    }
+
+    private OrderResponse mapToResponse(Order order, List<OrderStockRequirementResponseDTO> allocations) {
+        List<OrderStockRequirementResponseDTO> safeAllocations = allocations != null ? allocations : Collections.emptyList();
+        Map<Long, OrderStockRequirementResponseDTO> allocationByItemId = safeAllocations.stream()
+                .filter(a -> a.getOrderItemId() != null && !"REVERSED".equalsIgnoreCase(a.getStatus()))
+                .collect(Collectors.toMap(
+                        OrderStockRequirementResponseDTO::getOrderItemId,
+                        a -> a,
+                        (first, second) -> second));
+
         OrderResponse response = new OrderResponse();
         response.setId(order.getId());
         response.setOrderNumber(order.getOrderNumber());
@@ -866,14 +954,24 @@ public class OrderService {
         response.setPendingAmount(order.getPendingAmount());
         response.setPriority(order.getPriority());
 
-        // Order items (multiple products) with per-item warranty
+        // Order items (multiple products) with per-item warranty & stock allocation status
         if (order.getOrderItems() != null && !order.getOrderItems().isEmpty()) {
             List<OrderItemResponse> itemResponses = order.getOrderItems().stream()
                     .map(item -> {
                         OrderItemResponse itemResp = new OrderItemResponse();
                         itemResp.setId(item.getId());
+                        itemResp.setProductId(item.getProduct() != null ? item.getProduct().getId() : null);
                         itemResp.setProductDetails(item.getProductDetails());
                         itemResp.setQuantity(item.getQuantity());
+                        OrderStockRequirementResponseDTO alloc = item.getId() != null
+                                ? allocationByItemId.get(item.getId())
+                                : null;
+                        if (alloc != null) {
+                            itemResp.setStockStatus(alloc.getStatus());
+                            itemResp.setDeductedQuantity(alloc.getDeductedQuantity());
+                            itemResp.setShortageQuantity(alloc.getShortageQuantity());
+                            itemResp.setStockMessage(alloc.getMessage());
+                        }
                         itemResp.setServiceWarrantyMonths(item.getServiceWarrantyMonths());
                         itemResp.setFullWarrantyMonths(item.getFullWarrantyMonths());
                         itemResp.setTotalWarrantyMonths(item.getTotalWarrantyMonths());
@@ -921,6 +1019,10 @@ public class OrderService {
 
         // Lifecycle status
         response.setOrderStatus(order.getOrderStatus());
+
+        // Stock allocation summary
+        response.setStockAllocations(new ArrayList<>(safeAllocations));
+        response.setOverallStockStatus(orderStockAllocationService.computeOverallStockStatus(safeAllocations));
 
         // Production stage
         response.setProductionStatus(order.getProductionStatus());

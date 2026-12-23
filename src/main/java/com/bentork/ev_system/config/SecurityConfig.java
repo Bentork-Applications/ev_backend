@@ -173,8 +173,12 @@ public class SecurityConfig {
                                                 .requestMatchers("/api/warranty-claims/user/**").hasAuthority("ROLE_USER")
                                                 .requestMatchers("/api/warranty-claims/admin/**").hasAnyAuthority("ADMIN", "ADMIN_STAFF")
 
-                                                // Product Catalog - Admin & Staff manage
+                                                // Product Catalog - Admin & Staff manage; PRODUCTION_ADMIN gets read-only catalog lookups
                                                 .requestMatchers("/api/products/admin/**", "/products/admin/**").hasAnyAuthority("ADMIN", "ADMIN_STAFF", "SALES_ADMIN", "SCM_ADMIN")
+                                                .requestMatchers(HttpMethod.GET, "/api/products/active", "/products/active",
+                                                                "/api/products/category/**", "/products/category/**",
+                                                                "/api/products/*", "/products/*")
+                                                .hasAnyAuthority("ADMIN", "ADMIN_STAFF", "SALES_ADMIN", "SCM_ADMIN", "PRODUCTION_ADMIN")
                                                 .requestMatchers("/api/products/**", "/products/**").hasAnyAuthority("ADMIN", "ADMIN_STAFF", "SALES_ADMIN", "SCM_ADMIN")
 
                                                 // Support Requests - role-specific access
@@ -187,6 +191,7 @@ public class SecurityConfig {
                                                 .requestMatchers("/api/orders/sales/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/orders/production/**").hasAnyAuthority("PRODUCTION_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/orders/scm/**").hasAnyAuthority("SCM_ADMIN", "ADMIN")
+                                                .requestMatchers(HttpMethod.PUT, "/api/orders/*/cancel").hasAnyAuthority("SALES_ADMIN", "SCM_ADMIN", "ADMIN")
                                                 .requestMatchers(HttpMethod.POST, "/api/orders/*/tracking").hasAnyAuthority("SCM_ADMIN", "ADMIN")
                                                 .requestMatchers(HttpMethod.PUT, "/api/orders/tracking/*").hasAnyAuthority("SCM_ADMIN", "ADMIN")
                                                 .requestMatchers(HttpMethod.DELETE, "/api/orders/tracking/*").hasAnyAuthority("SCM_ADMIN", "ADMIN")
@@ -208,7 +213,12 @@ public class SecurityConfig {
 
                                                 // Procurement & Inventory - role-specific access
                                                 .requestMatchers("/api/admin/procurement/**").hasAnyAuthority("SCM_ADMIN", "ADMIN")
+                                                .requestMatchers(HttpMethod.GET, "/api/admin/inventory/products/lookup").hasAnyAuthority("SCM_ADMIN", "SALES_ADMIN", "PRODUCTION_ADMIN", "ADMIN")
                                                 .requestMatchers("/api/admin/inventory/**").hasAnyAuthority("SCM_ADMIN", "SALES_ADMIN", "ADMIN")
+
+                                                // Production Material Consumption
+                                                .requestMatchers("/api/production/materials/usage", "/api/production/materials/usage/**").hasAnyAuthority("PRODUCTION_ADMIN", "SCM_ADMIN", "ADMIN")
+                                                .requestMatchers("/api/production/**").hasAnyAuthority("PRODUCTION_ADMIN", "ADMIN")
 
                                                 // ===== SALES CRM — SALES_ADMIN & ADMIN =====
                                                 .requestMatchers("/api/crm/leads", "/api/crm/leads/**").hasAnyAuthority("SALES_ADMIN", "ADMIN")

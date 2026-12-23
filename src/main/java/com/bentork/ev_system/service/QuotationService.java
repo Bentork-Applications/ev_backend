@@ -64,6 +64,7 @@ public class QuotationService {
     private final ProductRepository productRepository;
     private final OrderRepository orderRepository;
     private final UserRepository userRepository;
+    private final OrderStockAllocationService orderStockAllocationService;
 
     @Transactional
     public QuotationResponse createQuotation(CreateQuotationDTO dto, String adminEmail) {
@@ -496,6 +497,9 @@ public class QuotationService {
         for (QuotationItem qi : quotation.getItems()) {
             OrderItem orderItem = new OrderItem();
             orderItem.setOrder(order);
+            if (qi.getProductId() != null) {
+                productRepository.findById(qi.getProductId()).ifPresent(orderItem::setProduct);
+            }
             orderItem.setProductDetails(qi.getProductDescription());
             orderItem.setQuantity(qi.getQuantity());
             order.getOrderItems().add(orderItem);
@@ -513,6 +517,7 @@ public class QuotationService {
         order.setQuantity(totalQuantity > 0 ? totalQuantity : 1);
 
         Order savedOrder = orderRepository.save(order);
+        orderStockAllocationService.allocateForOrder(savedOrder, adminEmail);
 
         // Link the opportunity to the order
         if (opp != null) {

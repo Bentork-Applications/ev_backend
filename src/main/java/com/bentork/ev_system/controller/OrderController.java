@@ -111,6 +111,25 @@ public class OrderController {
         }
     }
 
+    /**
+     * Cancel a non-terminal order and reverse any auto-deducted stock or open shortages.
+     */
+    @PutMapping("/{id:[0-9]+}/cancel")
+    @PreAuthorize("hasAnyAuthority('SALES_ADMIN', 'SCM_ADMIN', 'ADMIN')")
+    public ResponseEntity<?> cancelOrder(@PathVariable Long id,
+                                         @RequestParam(required = false) String reason) {
+        String adminEmail = getCurrentUserEmail();
+        log.info("Admin {} cancelling order {}", PiiMaskingUtil.maskEmail(adminEmail), id);
+        try {
+            return ResponseEntity.ok(orderService.cancelOrder(id, reason, adminEmail));
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().startsWith("Order not found")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+            }
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
     // ==================== PRODUCTION ADMIN ENDPOINTS ====================
 
     /**

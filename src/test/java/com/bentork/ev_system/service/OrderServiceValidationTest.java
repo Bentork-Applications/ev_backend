@@ -22,6 +22,7 @@ import com.bentork.ev_system.repository.BatteryDataRepository;
 import com.bentork.ev_system.repository.OrderItemRepository;
 import com.bentork.ev_system.repository.OrderPaymentRepository;
 import com.bentork.ev_system.repository.OrderRepository;
+import com.bentork.ev_system.repository.ProductRepository;
 import com.bentork.ev_system.repository.UserRepository;
 import com.bentork.ev_system.service.interfaces.IUserNotificationService;
 
@@ -43,7 +44,11 @@ class OrderServiceValidationTest {
     @Mock
     private UserRepository userRepository;
     @Mock
+    private ProductRepository productRepository;
+    @Mock
     private IUserNotificationService userNotificationService;
+    @Mock
+    private OrderStockAllocationService orderStockAllocationService;
 
     private OrderService orderService;
     private User activeUser;
@@ -56,7 +61,9 @@ class OrderServiceValidationTest {
                 orderPaymentRepository,
                 batteryDataRepository,
                 userRepository,
-                userNotificationService);
+                productRepository,
+                userNotificationService,
+                orderStockAllocationService);
 
         activeUser = new User();
         activeUser.setId(10L);

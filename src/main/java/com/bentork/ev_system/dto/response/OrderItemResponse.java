@@ -6,8 +6,13 @@ import java.util.List;
 public class OrderItemResponse {
 
     private Long id;
+    private Long productId;
     private String productDetails;
     private Integer quantity;
+    private String stockStatus;
+    private Integer deductedQuantity;
+    private Integer shortageQuantity;
+    private String stockMessage;
     private Integer serviceWarrantyMonths;
     private Integer fullWarrantyMonths;
     private Integer totalWarrantyMonths;
@@ -23,6 +28,46 @@ public class OrderItemResponse {
 
     public void setId(Long id) {
         this.id = id;
+    }
+
+    public Long getProductId() {
+        return productId;
+    }
+
+    public void setProductId(Long productId) {
+        this.productId = productId;
+    }
+
+    public String getStockStatus() {
+        return stockStatus;
+    }
+
+    public void setStockStatus(String stockStatus) {
+        this.stockStatus = stockStatus;
+    }
+
+    public Integer getDeductedQuantity() {
+        return deductedQuantity;
+    }
+
+    public void setDeductedQuantity(Integer deductedQuantity) {
+        this.deductedQuantity = deductedQuantity;
+    }
+
+    public Integer getShortageQuantity() {
+        return shortageQuantity;
+    }
+
+    public void setShortageQuantity(Integer shortageQuantity) {
+        this.shortageQuantity = shortageQuantity;
+    }
+
+    public String getStockMessage() {
+        return stockMessage;
+    }
+
+    public void setStockMessage(String stockMessage) {
+        this.stockMessage = stockMessage;
     }
 
     public String getProductDetails() {

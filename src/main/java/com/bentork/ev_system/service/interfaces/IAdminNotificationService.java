@@ -2,6 +2,9 @@ package com.bentork.ev_system.service.interfaces;
 
 import com.bentork.ev_system.dto.request.AdminNotificationDTO;
 import com.bentork.ev_system.model.Admin;
+import com.bentork.ev_system.model.Order;
+import com.bentork.ev_system.model.OrderStockRequirement;
+import com.bentork.ev_system.model.Product;
 
 import java.util.List;
 
@@ -21,4 +24,7 @@ public interface IAdminNotificationService {
             String previousStage, String lostReason, Admin requestedBy);
     void notifyAdminOfLostDecision(Admin targetAdmin, String decision, String entityType, String entityNumber,
             String title, String targetStage, String reason, Admin decidedBy);
+    void notifyScmAdminsOfStockShortage(Order order, List<OrderStockRequirement> shortages);
+    void notifyScmAdminsOfStockReplenishedForShortages(Product product, int receivedQty, int openShortageQty, int affectedOrders);
+    void notifyScmAdminsOfProductionShortage(Product product, int requestedQty, int availableQty, String orderNumber, String productionAdminEmail);
 }

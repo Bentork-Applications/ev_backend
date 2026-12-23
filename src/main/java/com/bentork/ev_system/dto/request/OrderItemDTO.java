@@ -6,6 +6,8 @@ import jakarta.validation.constraints.NotNull;
 
 public class OrderItemDTO {
 
+    private Long productId; // Optional link to catalog Product for auto stock deduction
+
     @NotBlank(message = "Product details are required")
     private String productDetails;
 
@@ -18,6 +20,14 @@ public class OrderItemDTO {
     private String warrantyEndDate;
 
     // Getters and Setters
+
+    public Long getProductId() {
+        return productId;
+    }
+
+    public void setProductId(Long productId) {
+        this.productId = productId;
+    }
 
     public String getProductDetails() {
         return productDetails;

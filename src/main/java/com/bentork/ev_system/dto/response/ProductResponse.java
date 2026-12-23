@@ -18,6 +18,8 @@ public class ProductResponse {
     private String specString; // Auto-built: "EV Battery — 48V 30Ah Chemistry = NMC"
     private String imageUrl;
     private String thumbnail;
+    private String itemType;
+    private String unit;
     private boolean active;
     private String createdByAdminEmail;
     private LocalDateTime createdAt;
@@ -167,5 +169,21 @@ public class ProductResponse {
 
     public void setThumbnail(String thumbnail) {
         this.thumbnail = thumbnail;
+    }
+
+    public String getItemType() {
+        return itemType;
+    }
+
+    public void setItemType(String itemType) {
+        this.itemType = itemType;
+    }
+
+    public String getUnit() {
+        return unit;
+    }
+
+    public void setUnit(String unit) {
+        this.unit = unit;
     }
 }

@@ -25,6 +25,7 @@ import com.bentork.ev_system.repository.BatteryDataRepository;
 import com.bentork.ev_system.repository.OrderItemRepository;
 import com.bentork.ev_system.repository.OrderPaymentRepository;
 import com.bentork.ev_system.repository.OrderRepository;
+import com.bentork.ev_system.repository.ProductRepository;
 import com.bentork.ev_system.repository.UserRepository;
 import com.bentork.ev_system.service.interfaces.IUserNotificationService;
 
@@ -48,7 +49,11 @@ class OrderServiceScmTest {
     @Mock
     private UserRepository userRepository;
     @Mock
+    private ProductRepository productRepository;
+    @Mock
     private IUserNotificationService userNotificationService;
+    @Mock
+    private OrderStockAllocationService orderStockAllocationService;
 
     private OrderService orderService;
 
@@ -60,7 +65,9 @@ class OrderServiceScmTest {
                 orderPaymentRepository,
                 batteryDataRepository,
                 userRepository,
-                userNotificationService);
+                productRepository,
+                userNotificationService,
+                orderStockAllocationService);
     }
 
     private Order buildProductionCompleteOrder() {

@@ -21,7 +21,7 @@ public class InventoryController {
     private final ProductRepository productRepository;
 
     @GetMapping("/lookup")
-    @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'SALES_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAnyAuthority('SCM_ADMIN', 'SALES_ADMIN', 'PRODUCTION_ADMIN', 'ADMIN')")
     public ResponseEntity<ProductResponse> lookupProductByBarcode(@RequestParam String code) {
         if (code == null || code.trim().isEmpty()) {
             return ResponseEntity.badRequest().build();

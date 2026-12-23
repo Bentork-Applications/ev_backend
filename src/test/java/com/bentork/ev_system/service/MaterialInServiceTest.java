@@ -19,9 +19,11 @@ import com.bentork.ev_system.model.PurchaseOrder;
 import com.bentork.ev_system.model.PurchaseOrderItem;
 import com.bentork.ev_system.model.StockLedger;
 import com.bentork.ev_system.repository.MaterialInRepository;
+import com.bentork.ev_system.repository.OrderStockRequirementRepository;
 import com.bentork.ev_system.repository.PurchaseOrderItemRepository;
 import com.bentork.ev_system.repository.PurchaseOrderRepository;
 import com.bentork.ev_system.repository.StockLedgerRepository;
+import com.bentork.ev_system.service.interfaces.IAdminNotificationService;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -38,6 +40,10 @@ class MaterialInServiceTest {
     private PurchaseOrderItemRepository purchaseOrderItemRepository;
     @Mock
     private StockLedgerRepository stockLedgerRepository;
+    @Mock
+    private OrderStockRequirementRepository orderStockRequirementRepository;
+    @Mock
+    private IAdminNotificationService adminNotificationService;
 
     private MaterialInService materialInService;
 
@@ -47,7 +53,9 @@ class MaterialInServiceTest {
                 materialInRepository,
                 purchaseOrderRepository,
                 purchaseOrderItemRepository,
-                stockLedgerRepository);
+                stockLedgerRepository,
+                orderStockRequirementRepository,
+                adminNotificationService);
     }
 
     @Test

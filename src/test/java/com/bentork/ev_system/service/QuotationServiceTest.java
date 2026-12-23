@@ -61,6 +61,8 @@ class QuotationServiceTest {
     private OrderRepository orderRepository;
     @Mock
     private UserRepository userRepository;
+    @Mock
+    private OrderStockAllocationService orderStockAllocationService;
 
     private QuotationService quotationService;
     private SalesCompany company;
@@ -73,7 +75,8 @@ class QuotationServiceTest {
                 companyRepository,
                 productRepository,
                 orderRepository,
-                userRepository);
+                userRepository,
+                orderStockAllocationService);
 
         company = new SalesCompany();
         company.setId(4L);

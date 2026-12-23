@@ -4,6 +4,9 @@ import com.bentork.ev_system.dto.request.AdminNotificationDTO;
 import com.bentork.ev_system.mapper.AdminNotificationMapper;
 import com.bentork.ev_system.model.Admin;
 import com.bentork.ev_system.model.AdminNotification;
+import com.bentork.ev_system.model.Order;
+import com.bentork.ev_system.model.OrderStockRequirement;
+import com.bentork.ev_system.model.Product;
 import com.bentork.ev_system.repository.AdminNotificationRepository;
 import com.bentork.ev_system.repository.AdminRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -11,6 +14,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -216,6 +221,89 @@ public class AdminNotificationService implements IAdminNotificationService {
         } catch (Exception e) {
             log.error("Failed to notify admin {} of lost decision for {} {}: {}",
                     targetAdmin.getId(), entityType, entityNumber, e.getMessage());
+        }
+    }
+
+    @Override
+    public void notifyScmAdminsOfStockShortage(Order order, List<OrderStockRequirement> shortages) {
+        if (order == null || shortages == null || shortages.isEmpty()) {
+            return;
+        }
+        try {
+            String summary = shortages.stream()
+                    .map(s -> {
+                        String name = s.getProduct() != null && s.getProduct().getName() != null
+                                ? s.getProduct().getName()
+                                : s.getProductDetails();
+                        int available = s.getAvailableAtCheck() != null ? s.getAvailableAtCheck() : 0;
+                        int required = s.getShortageQuantity() != null ? s.getShortageQuantity() : s.getRequiredQuantity();
+                        if (available > 0) {
+                            return required + " " + name + " (Available: " + available + ", Deficit: " + Math.max(0, required - available) + ")";
+                        }
+                        return required + " " + name + " (Out of stock)";
+                    })
+                    .collect(Collectors.joining(", "));
+            String message = "Stock shortage for Order " + order.getOrderNumber() + ": Need " + summary + ".";
+            notifyScmAndSuperAdmins("ORDER_STOCK_SHORTAGE", "Stock Shortage Alert", message);
+        } catch (Exception e) {
+            log.error("Failed to notify SCM admins of stock shortage for order {}: {}",
+                    order.getOrderNumber(), e.getMessage());
+        }
+    }
+
+    @Override
+    public void notifyScmAdminsOfStockReplenishedForShortages(Product product, int receivedQty, int openShortageQty, int affectedOrders) {
+        if (product == null || openShortageQty <= 0) {
+            return;
+        }
+        try {
+            String message = String.format(
+                    "Stock received for '%s' (+%d). %d pending upcoming order(s) still need %d unit(s) — ready to fulfill.",
+                    product.getName(), receivedQty, affectedOrders, openShortageQty);
+            notifyScmAndSuperAdmins("ORDER_SHORTAGE_REPLENISHED", "Stock Ready for Shortages", message);
+        } catch (Exception e) {
+            log.error("Failed to notify SCM admins of stock replenishment for product {}: {}",
+                    product.getId(), e.getMessage());
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void notifyScmAdminsOfProductionShortage(Product product, int requestedQty, int availableQty,
+            String orderNumber, String productionAdminEmail) {
+        if (product == null) {
+            return;
+        }
+        try {
+            int deficit = Math.max(0, requestedQty - availableQty);
+            String orderRef = (orderNumber != null && !orderNumber.isBlank()) ? " for Order " + orderNumber : "";
+            String message = String.format(
+                    "Production shortage%s: '%s' requested %d, available %d (Need %d more). Requested by %s.",
+                    orderRef, product.getName(), requestedQty, availableQty, deficit,
+                    productionAdminEmail != null ? productionAdminEmail : "Production Admin");
+            notifyScmAndSuperAdmins("PRODUCTION_STOCK_SHORTAGE", "Production Material Shortage", message);
+        } catch (Exception e) {
+            log.error("Failed to notify SCM admins of production shortage for product {}: {}",
+                    product.getId(), e.getMessage());
+        }
+    }
+
+    private void notifyScmAndSuperAdmins(String type, String pushTitle, String message) {
+        List<Admin> recipients = adminRepository.findByActiveTrue().stream()
+                .filter(a -> a.getRole() != null
+                        && ("SCM_ADMIN".equalsIgnoreCase(a.getRole()) || "ADMIN".equalsIgnoreCase(a.getRole())))
+                .collect(Collectors.toList());
+
+        for (Admin admin : recipients) {
+            AdminNotification notification = new AdminNotification();
+            notification.setAdmin(admin);
+            notification.setType(type);
+            notification.setMessage(message);
+            notification.setRead(false);
+            notification.setCreatedAt(LocalDateTime.now());
+            notificationRepository.save(notification);
+
+            sendPushSafely(admin, pushTitle, message);
         }
     }
 

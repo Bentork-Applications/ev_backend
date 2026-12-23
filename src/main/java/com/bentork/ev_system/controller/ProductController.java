@@ -124,7 +124,7 @@ public class ProductController {
      * Accessible by any authenticated admin/staff user.
      */
     @GetMapping("/active")
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'ADMIN_STAFF', 'SALES_ADMIN', 'SCM_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'ADMIN_STAFF', 'SALES_ADMIN', 'SCM_ADMIN', 'PRODUCTION_ADMIN')")
     public ResponseEntity<List<ProductResponse>> getActiveProducts() {
         return ResponseEntity.ok(productService.getAllActiveProducts());
     }
@@ -134,7 +134,7 @@ public class ProductController {
      * Accessible by any authenticated admin/staff user.
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'ADMIN_STAFF', 'SCM_ADMIN', 'SALES_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'ADMIN_STAFF', 'SCM_ADMIN', 'SALES_ADMIN', 'PRODUCTION_ADMIN')")
     public ResponseEntity<?> getProductById(@PathVariable Long id) {
         try {
             return ResponseEntity.ok(productService.getProductById(id));
@@ -148,7 +148,7 @@ public class ProductController {
      * Accessible by any authenticated admin/staff user.
      */
     @GetMapping("/category/{category}")
-    @PreAuthorize("hasAnyAuthority('ADMIN', 'ADMIN_STAFF', 'SCM_ADMIN', 'SALES_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'ADMIN_STAFF', 'SCM_ADMIN', 'SALES_ADMIN', 'PRODUCTION_ADMIN')")
     public ResponseEntity<List<ProductResponse>> getProductsByCategory(@PathVariable String category) {
         return ResponseEntity.ok(productService.getProductsByCategory(category));
     }

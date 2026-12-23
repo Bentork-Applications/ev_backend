@@ -75,6 +75,26 @@ public class DatabaseMigrationConfig implements CommandLineRunner {
         ensureIndexIfNotExists("leads", "lost_approval_status", "idx_lead_lost_approval");
         ensureIndexIfNotExists("opportunities", "lost_approval_status", "idx_opportunity_lost_approval");
 
+        // ==================== AUTO MATERIAL OUT, SHORTAGE & PRODUCTION USAGE MIGRATIONS ====================
+        addColumnIfNotExists("order_items", "product_id", "BIGINT NULL");
+        ensureIndexIfNotExists("order_items", "product_id", "idx_order_item_product");
+
+        addColumnIfNotExists("products", "item_type", "VARCHAR(30) NULL");
+        addColumnIfNotExists("products", "unit", "VARCHAR(30) NULL");
+
+        addColumnIfNotExists("material_out", "source_type", "VARCHAR(40) NOT NULL DEFAULT 'MANUAL_SCM'");
+        addColumnIfNotExists("material_out", "auto_deducted", "BOOLEAN NOT NULL DEFAULT FALSE");
+        addColumnIfNotExists("material_out", "reference_order_id", "BIGINT NULL");
+        addColumnIfNotExists("material_out", "reference_order_number", "VARCHAR(64) NULL");
+        addColumnIfNotExists("material_out", "reference_order_item_id", "BIGINT NULL");
+        addColumnIfNotExists("material_out", "idempotency_key", "VARCHAR(100) NULL");
+        ensureIndexIfNotExists("material_out", "reference_order_id", "idx_material_out_order");
+        ensureIndexIfNotExists("material_out", "reference_order_item_id", "idx_material_out_order_item");
+        ensureIndexIfNotExists("material_out", "source_type", "idx_material_out_source_type");
+        ensureUniqueOrRegularIndex("material_out", "idempotency_key", "uk_material_out_idempotency_key", "idx_material_out_idempotency_key");
+
+        ensureOrderStockRequirementsTableExists();
+
         log.info("Database migration checks completed.");
     }
 
@@ -171,6 +191,39 @@ public class DatabaseMigrationConfig implements CommandLineRunner {
                             ")");
         } catch (Exception e) {
             log.warn("Could not ensure order_payments table exists: {}", e.getMessage());
+        }
+    }
+
+    private void ensureOrderStockRequirementsTableExists() {
+        try {
+            jdbcTemplate.execute(
+                    "CREATE TABLE IF NOT EXISTS order_stock_requirements (" +
+                            "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                            "order_id BIGINT NOT NULL, " +
+                            "order_number VARCHAR(64) NOT NULL, " +
+                            "order_item_id BIGINT NOT NULL, " +
+                            "product_id BIGINT NULL, " +
+                            "product_details VARCHAR(500) NOT NULL, " +
+                            "required_quantity INT NOT NULL, " +
+                            "available_at_check INT NOT NULL DEFAULT 0, " +
+                            "deducted_quantity INT NOT NULL DEFAULT 0, " +
+                            "shortage_quantity INT NOT NULL DEFAULT 0, " +
+                            "status VARCHAR(32) NOT NULL, " +
+                            "last_material_out_id BIGINT NULL, " +
+                            "resolved_at DATETIME NULL, " +
+                            "resolved_by_email VARCHAR(255) NULL, " +
+                            "notes TEXT NULL, " +
+                            "created_at DATETIME NOT NULL, " +
+                            "updated_at DATETIME NOT NULL, " +
+                            "UNIQUE KEY uk_osr_order_item (order_item_id), " +
+                            "INDEX idx_osr_order (order_id), " +
+                            "INDEX idx_osr_product (product_id), " +
+                            "INDEX idx_osr_status (status), " +
+                            "CONSTRAINT fk_osr_order FOREIGN KEY (order_id) REFERENCES orders(id), " +
+                            "CONSTRAINT fk_osr_product FOREIGN KEY (product_id) REFERENCES products(id)" +
+                            ")");
+        } catch (Exception e) {
+            log.warn("Could not ensure order_stock_requirements table exists: {}", e.getMessage());
         }
     }
 }

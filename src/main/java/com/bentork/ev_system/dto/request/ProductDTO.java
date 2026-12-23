@@ -30,6 +30,10 @@ public class ProductDTO {
 
     private String thumbnail;
 
+    private String itemType;
+
+    private String unit;
+
     // Getters and Setters
 
     public String getName() {
@@ -126,5 +130,21 @@ public class ProductDTO {
 
     public void setThumbnail(String thumbnail) {
         this.thumbnail = thumbnail;
+    }
+
+    public String getItemType() {
+        return itemType;
+    }
+
+    public void setItemType(String itemType) {
+        this.itemType = itemType;
+    }
+
+    public String getUnit() {
+        return unit;
+    }
+
+    public void setUnit(String unit) {
+        this.unit = unit;
     }
 }

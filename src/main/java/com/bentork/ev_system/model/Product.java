@@ -58,6 +58,14 @@ public class Product {
     @Column(length = 1000)
     private String thumbnail;
 
+    // ==================== INVENTORY CLASSIFICATION (OPTIONAL) ====================
+
+    @Column(name = "item_type", length = 30)
+    private String itemType; // e.g., FINISHED_GOOD, RAW_MATERIAL, COMPONENT
+
+    @Column(name = "unit", length = 30)
+    private String unit; // e.g., pcs, kg, set, pack
+
     // ==================== STATUS ====================
 
     @Column(nullable = false)
@@ -236,5 +244,21 @@ public class Product {
 
     public void setThumbnail(String thumbnail) {
         this.thumbnail = thumbnail;
+    }
+
+    public String getItemType() {
+        return itemType;
+    }
+
+    public void setItemType(String itemType) {
+        this.itemType = itemType;
+    }
+
+    public String getUnit() {
+        return unit;
+    }
+
+    public void setUnit(String unit) {
+        this.unit = unit;
     }
 }

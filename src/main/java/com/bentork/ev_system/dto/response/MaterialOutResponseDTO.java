@@ -5,7 +5,6 @@ import java.time.LocalDateTime;
 
 import lombok.Getter;
 import lombok.Setter;
-import com.bentork.ev_system.dto.response.ProductResponse;
 
 @Getter
 @Setter
@@ -18,6 +17,11 @@ public class MaterialOutResponseDTO {
     private String issuedTo;
     private String issuedByEmail;
     private LocalDate issueDate;
+    private String sourceType;
+    private boolean autoDeducted;
+    private Long referenceOrderId;
+    private String referenceOrderNumber;
+    private Long referenceOrderItemId;
     private String notes;
     private LocalDateTime createdAt;
 }

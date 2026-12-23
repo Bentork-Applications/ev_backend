@@ -32,6 +32,10 @@ public class OrderResponse {
     // Lifecycle status
     private String orderStatus;
 
+    // Stock allocation summary
+    private String overallStockStatus;
+    private List<OrderStockRequirementResponseDTO> stockAllocations;
+
     // Production stage fields
     private String productionStatus;
 
@@ -178,6 +182,22 @@ public class OrderResponse {
 
     public void setOrderStatus(String orderStatus) {
         this.orderStatus = orderStatus;
+    }
+
+    public String getOverallStockStatus() {
+        return overallStockStatus;
+    }
+
+    public void setOverallStockStatus(String overallStockStatus) {
+        this.overallStockStatus = overallStockStatus;
+    }
+
+    public List<OrderStockRequirementResponseDTO> getStockAllocations() {
+        return stockAllocations;
+    }
+
+    public void setStockAllocations(List<OrderStockRequirementResponseDTO> stockAllocations) {
+        this.stockAllocations = stockAllocations;
     }
 
     public String getProductionStatus() {

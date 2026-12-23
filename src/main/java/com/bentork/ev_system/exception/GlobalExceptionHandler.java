@@ -316,7 +316,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> lockTimeout(PessimisticLockException ex) {
         logLine(ex);
         return new ResponseEntity<>(build(HttpStatus.CONFLICT,
-                "Charger is being accessed by another user. Please try again."), HttpStatus.CONFLICT);
+                "Resource is currently being updated by another user. Please try again."), HttpStatus.CONFLICT);
     }
 
     // -------- AUTH INTERNAL ERROR ----------

@@ -59,6 +59,8 @@ public class ProductService {
         product.setImageUrl(dto.getImageUrl());
         product.setThumbnail(dto.getThumbnail() != null && !dto.getThumbnail().isBlank()
                 ? dto.getThumbnail() : dto.getImageUrl());
+        product.setItemType(normalizeOptional(dto.getItemType()));
+        product.setUnit(normalizeOptional(dto.getUnit()));
         product.setActive(true);
         product.setCreatedByAdminEmail(adminEmail);
 
@@ -120,6 +122,8 @@ public class ProductService {
         } else if (dto.getImageUrl() != null && (product.getThumbnail() == null || product.getThumbnail().isBlank())) {
             product.setThumbnail(dto.getImageUrl());
         }
+        if (dto.getItemType() != null) product.setItemType(normalizeOptional(dto.getItemType()));
+        if (dto.getUnit() != null) product.setUnit(normalizeOptional(dto.getUnit()));
 
         Product saved = productRepository.save(product);
         log.info("Product '{}' (ID: {}) updated by admin {}", saved.getName(), id, PiiMaskingUtil.maskEmail(adminEmail));
@@ -220,10 +224,20 @@ public class ProductService {
         response.setSpecString(product.buildSpecString());
         response.setImageUrl(product.getImageUrl());
         response.setThumbnail(product.getThumbnail() != null ? product.getThumbnail() : product.getImageUrl());
+        response.setItemType(product.getItemType());
+        response.setUnit(product.getUnit());
         response.setActive(product.isActive());
         response.setCreatedByAdminEmail(product.getCreatedByAdminEmail());
         response.setCreatedAt(product.getCreatedAt());
         response.setUpdatedAt(product.getUpdatedAt());
         return response;
+    }
+
+    private String normalizeOptional(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }
